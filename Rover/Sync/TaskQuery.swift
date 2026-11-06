@@ -46,10 +46,15 @@ nonisolated struct TaskQuery: Sendable {
     var source: SourceKind?
     var search = ""
 
-    /// Whether an item belongs in the open views: still open, completed in
-    /// Rover moments ago, or carrying a change that hasn't saved.
-    static func isOpen(_ task: DisplayTask, recentlyCompleted: Set<TaskID>) -> Bool {
-        !task.item.isCompleted || recentlyCompleted.contains(task.id) || task.write != nil
+    /// Whether an item belongs in the open views: still open, sliding away
+    /// just after you completed it, or completed but not saved: a completion
+    /// that fails (or waits, or needs a choice) comes back so it isn't lost.
+    static func isOpen(_ task: DisplayTask, slidingAway: Set<TaskID>) -> Bool {
+        guard task.item.isCompleted else { return true }
+        if slidingAway.contains(task.id) { return true }
+        guard let write = task.write else { return false }
+        if case .saving = write.state { return false }
+        return true
     }
 
     func matches(_ task: DisplayTask) -> Bool {
@@ -61,9 +66,9 @@ nonisolated struct TaskQuery: Sendable {
         return haystack.localizedStandardContains(needle)
     }
 
-    func sections(_ tasks: [DisplayTask], recentlyCompleted: Set<TaskID>, today: CalendarDay = .today()) -> [TaskSection] {
+    func sections(_ tasks: [DisplayTask], slidingAway: Set<TaskID>, today: CalendarDay = .today()) -> [TaskSection] {
         let tasks = tasks.filter(matches)
-        let open = tasks.filter { Self.isOpen($0, recentlyCompleted: recentlyCompleted) }
+        let open = tasks.filter { Self.isOpen($0, slidingAway: slidingAway) }
         switch view {
         case .all:
             return Self.byDue(open, today: today, includeUndated: true)
@@ -83,8 +88,8 @@ nonisolated struct TaskQuery: Sendable {
         }
     }
 
-    func count(_ tasks: [DisplayTask], recentlyCompleted: Set<TaskID>, today: CalendarDay = .today()) -> Int {
-        sections(tasks, recentlyCompleted: recentlyCompleted, today: today).reduce(0) { $0 + $1.tasks.count }
+    func count(_ tasks: [DisplayTask], slidingAway: Set<TaskID>, today: CalendarDay = .today()) -> Int {
+        sections(tasks, slidingAway: slidingAway, today: today).reduce(0) { $0 + $1.tasks.count }
     }
 
     private static func byDue(_ tasks: [DisplayTask], today: CalendarDay, includeUndated: Bool) -> [TaskSection] {

@@ -278,7 +278,7 @@ struct Sidebar: View {
 
     private func count(_ view: TaskView) -> Int? {
         guard view != .completed else { return nil }
-        let count = TaskQuery(view: view, source: ui.source).count(store.tasks, recentlyCompleted: store.recentlyCompleted)
+        let count = TaskQuery(view: view, source: ui.source).count(store.tasks, slidingAway: store.slidingAway)
         return count
     }
 

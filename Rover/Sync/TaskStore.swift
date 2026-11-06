@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import SwiftUI
 
 /// A task as the list shows it: the source's copy with any unsaved change on top.
 nonisolated struct DisplayTask: Identifiable, Hashable, Sendable {
@@ -28,8 +29,8 @@ final class TaskStore {
     private(set) var status: [SourceKind: SourceStatus] = [:]
     /// Items the source changed since the previous sync, until the user looks at them.
     private(set) var changedElsewhere: Set<TaskID> = []
-    /// Items completed in Rover this session; they stay in place (struck through) until the next refresh.
-    private(set) var recentlyCompleted: Set<TaskID> = []
+    /// Items just completed in Rover: they stay for a moment to slide out of the list.
+    private(set) var slidingAway: Set<TaskID> = []
     /// From the system's network monitor only: a source timing out doesn't make Rover "offline".
     var isOnline = true {
         didSet { if isOnline && !oldValue { Task { await retryWaiting() } } }
@@ -98,8 +99,6 @@ final class TaskStore {
                 group.addTask { await self.refreshOne(kind) }
             }
         }
-        // Items completed earlier now move to Completed, unless their save hasn't gone through.
-        recentlyCompleted = recentlyCompleted.filter { !kinds.contains($0.source) || pending[$0] != nil }
         await retryWaiting()
     }
 
@@ -160,8 +159,20 @@ final class TaskStore {
 
     func setCompleted(_ id: TaskID, _ completed: Bool, choice: CompletionChoice? = nil) {
         perform(TaskChange(completed: completed, completionChoice: choice), on: id)
-        if completed { recentlyCompleted.insert(id) } else { recentlyCompleted.remove(id) }
+        guard completed else {
+            slidingAway.remove(id)
+            return
+        }
+        // The row shows its checkmark, slides out (TaskListView), then the list closes up.
+        slidingAway.insert(id)
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(Self.slideMilliseconds))
+            withAnimation(.easeOut(duration: 0.2)) { _ = self?.slidingAway.remove(id) }
+        }
     }
+
+    /// How long a completed row stays to play its slide-away animation.
+    static let slideMilliseconds = 480
 
     func edit(_ id: TaskID, title: String? = nil, due: TaskChange.DueChange? = nil) {
         perform(TaskChange(title: title, due: due), on: id)
@@ -196,7 +207,7 @@ final class TaskStore {
     func discard(_ id: TaskID) {
         guard !inFlight.contains(id) else { return }
         pending[id] = nil
-        recentlyCompleted.remove(id)
+        slidingAway.remove(id)
         save()
     }
 
@@ -291,7 +302,7 @@ final class TaskStore {
         guard let latest = pending[id], latest.change != sent.change,
               latest.change.removingNoOps(against: reference).isEmpty else { return false }
         pending[id] = nil
-        recentlyCompleted.remove(id)
+        slidingAway.remove(id)
         save()
         return true
     }
@@ -300,7 +311,7 @@ final class TaskStore {
         guard pending[id] != nil else { return }
         pending[id]?.state = state
         pending[id]?.updatedAt = .now
-        if case .saving = state {} else { recentlyCompleted.remove(id) }
+        if case .saving = state {} else { slidingAway.remove(id) }
         save()
     }
 

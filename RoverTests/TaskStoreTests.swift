@@ -222,34 +222,43 @@ struct TaskQueryTests {
 
     @Test func allGroupsByDue() {
         let tasks = [task("late", due: -2), task("now", due: 0), task("soon", due: 3), task("someday", due: nil), task("done", due: 0, done: true)]
-        let sections = TaskQuery(view: .all).sections(tasks, recentlyCompleted: [], today: today)
+        let sections = TaskQuery(view: .all).sections(tasks, slidingAway: [], today: today)
         #expect(sections.map(\.id) == ["overdue", "today", "later", "undated"])
         #expect(sections.flatMap(\.tasks).count == 4)
     }
 
     @Test func todayIncludesOverdueOnly() {
         let tasks = [task("late", due: -2), task("now", due: 0), task("soon", due: 3), task("someday", due: nil)]
-        let titles = TaskQuery(view: .today).sections(tasks, recentlyCompleted: [], today: today).flatMap(\.tasks).map(\.item.title)
+        let titles = TaskQuery(view: .today).sections(tasks, slidingAway: [], today: today).flatMap(\.tasks).map(\.item.title)
         #expect(titles == ["late", "now"])
     }
 
     @Test func upcomingIsByDay() {
         let tasks = [task("a", due: 1), task("b", due: 1), task("c", due: 9), task("d", due: 0)]
-        let sections = TaskQuery(view: .upcoming).sections(tasks, recentlyCompleted: [], today: today)
+        let sections = TaskQuery(view: .upcoming).sections(tasks, slidingAway: [], today: today)
         #expect(sections.map(\.title).first == "Tomorrow")
         #expect(sections.map { $0.tasks.count } == [2, 1])
     }
 
-    @Test func justCompletedStaysInPlace() {
+    @Test func justCompletedStaysOnlyToSlideAway() {
         let done = task("done", due: 0, done: true)
-        let sections = TaskQuery(view: .all).sections([done], recentlyCompleted: [done.id], today: today)
-        #expect(sections.flatMap(\.tasks).count == 1)
+        #expect(TaskQuery(view: .all).sections([done], slidingAway: [done.id], today: today).flatMap(\.tasks).count == 1)
+        #expect(TaskQuery(view: .all).sections([done], slidingAway: [], today: today).isEmpty)
+    }
+
+    @Test func completionThatDidntSaveComesBack() {
+        var saving = task("saving", due: 0, done: true)
+        saving.write = PendingWrite(id: saving.id, base: saving.base, change: TaskChange(completed: true), state: .saving)
+        #expect(!TaskQuery.isOpen(saving, slidingAway: []))
+        var failed = saving
+        failed.write?.state = .failed("No permission.")
+        #expect(TaskQuery.isOpen(failed, slidingAway: []))
     }
 
     @Test func searchAndSourceFilter() {
         let tasks = [task("Renew passport", due: nil), task("Call dentist", due: nil)]
-        #expect(TaskQuery(view: .all, search: "pass").count(tasks, recentlyCompleted: [], today: today) == 1)
-        #expect(TaskQuery(view: .all, source: .jira).count(tasks, recentlyCompleted: [], today: today) == 0)
+        #expect(TaskQuery(view: .all, search: "pass").count(tasks, slidingAway: [], today: today) == 1)
+        #expect(TaskQuery(view: .all, source: .jira).count(tasks, slidingAway: [], today: today) == 0)
     }
 
     @Test func calendarDayParsing() {

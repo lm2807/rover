@@ -11,12 +11,13 @@ struct TaskListView: View {
 
     var body: some View {
         @Bindable var ui = ui
-        let sections = ui.query.sections(store.tasks, recentlyCompleted: store.recentlyCompleted)
+        let sections = ui.query.sections(store.tasks, slidingAway: store.slidingAway)
         List(selection: $ui.selection) {
             ForEach(sections) { section in
                 Section {
                     ForEach(section.tasks) { task in
                         TaskRow(task: task, expanded: expandsSelection && ui.selection == task.id)
+                            .modifier(SlideAway(active: store.slidingAway.contains(task.id) && task.item.isCompleted))
                             .tag(task.id)
                             .contextMenu { menu(for: task) }
                             .listRowSeparator(.visible)
@@ -108,5 +109,21 @@ struct TaskListView: View {
             Button("Retry Saving") { store.retry(task.id) }
             Button("Discard Unsaved Change") { store.discard(task.id) }
         }
+    }
+}
+
+/// A just-completed row: a beat to show the checkmark, then it slides off to the right.
+private struct SlideAway: ViewModifier {
+    var active: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        let slide = active && !reduceMotion
+        content
+            .visualEffect { content, proxy in
+                content.offset(x: slide ? proxy.size.width : 0)
+            }
+            .opacity(active ? 0 : 1)
+            .animation(active ? .easeIn(duration: 0.3).delay(0.15) : nil, value: active)
     }
 }
