@@ -14,6 +14,12 @@ final class UIState {
     var editing: TaskID?
     var creating: CreateRequest?
     var focusSearch = false
+    /// The window is wide enough for the horizontal layout (set by MainView).
+    var isWide = false
+    /// The horizontal layout's sidebar; remembered between launches.
+    var showsSidebar = UserDefaults.standard.object(forKey: "showsSidebar") == nil || UserDefaults.standard.bool(forKey: "showsSidebar") {
+        didSet { UserDefaults.standard.set(showsSidebar, forKey: "showsSidebar") }
+    }
     /// A short confirmation after a create ("Created in Jira").
     var toast: String?
 

@@ -12,20 +12,30 @@ struct MainView: View {
     var body: some View {
         @Bindable var ui = ui
         GeometryReader { geometry in
+            let wide = geometry.size.width >= WindowController.horizontalWidth
             Group {
-                if store.connectedSources.isEmpty && store.tasks.isEmpty {
+                if !hasContent {
                     WelcomeView()
-                } else if geometry.size.width >= WindowController.horizontalWidth {
+                } else if wide {
                     HorizontalLayout()
                 } else {
                     PortraitLayout()
                 }
             }
             .frame(width: geometry.size.width, height: geometry.size.height)
+            .onChange(of: wide, initial: true) { _, wide in ui.isWide = wide }
         }
         .frame(minWidth: 300, minHeight: 420)
         .background(Theme.surface)
         .toolbar {
+            ToolbarItem(placement: .navigation) {
+                if ui.isWide && hasContent {
+                    Button(ui.showsSidebar ? "Hide Sidebar" : "Show Sidebar", systemImage: "sidebar.left") {
+                        withAnimation(.snappy) { ui.showsSidebar.toggle() }
+                    }
+                    .help(ui.showsSidebar ? "Hide the sidebar (⌃⌘S)" : "Show the sidebar (⌃⌘S)")
+                }
+            }
             ToolbarItem(placement: .primaryAction) {
                 Button("Refresh", systemImage: "arrow.clockwise") { app.refresh() }
                     .disabled(store.isSyncing || store.connectedSources.isEmpty)
@@ -58,6 +68,8 @@ struct MainView: View {
         .animation(.snappy, value: ui.toast)
         .task { if LaunchOptions.settings { openSettings() } }
     }
+
+    private var hasContent: Bool { !(store.connectedSources.isEmpty && store.tasks.isEmpty) }
 }
 
 extension TaskID: Identifiable {
@@ -73,13 +85,7 @@ struct PortraitLayout: View {
         @Bindable var ui = ui
         VStack(spacing: 0) {
             VStack(spacing: 8) {
-                Picker("View", selection: $ui.view) {
-                    ForEach(TaskView.allCases) { view in
-                        Text(view == .completed ? "Done" : view.title).tag(view)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                ViewPicker()
                 HStack(spacing: 6) {
                     SearchField()
                     SourceFilterMenu()
@@ -92,6 +98,22 @@ struct PortraitLayout: View {
             Divider()
             StatusBar()
         }
+    }
+}
+
+/// All / Today / Upcoming / Done as a segmented control.
+struct ViewPicker: View {
+    @Environment(UIState.self) private var ui
+
+    var body: some View {
+        @Bindable var ui = ui
+        Picker("View", selection: $ui.view) {
+            ForEach(TaskView.allCases) { view in
+                Text(view == .completed ? "Done" : view.title).tag(view)
+            }
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
     }
 }
 
@@ -156,13 +178,22 @@ struct HorizontalLayout: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Sidebar()
-                .frame(width: 210)
-            Divider()
+            if ui.showsSidebar {
+                Sidebar()
+                    .frame(width: 210)
+                    .transition(.move(edge: .leading))
+                Divider()
+            }
             VStack(spacing: 0) {
                 HStack {
-                    Text(ui.source.map { "\(ui.view.title) · \($0.fullName)" } ?? ui.view.title)
-                        .font(.headline)
+                    if ui.showsSidebar {
+                        Text(ui.source.map { "\(ui.view.title) · \($0.fullName)" } ?? ui.view.title)
+                            .font(.headline)
+                    } else {
+                        // Without the sidebar, its view and source choices move here.
+                        ViewPicker().fixedSize()
+                        SourceFilterMenu()
+                    }
                     Spacer()
                     SearchField().frame(maxWidth: 240)
                 }

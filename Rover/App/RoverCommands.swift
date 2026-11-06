@@ -59,6 +59,9 @@ struct RoverCommands: Commands {
             Button("Find") { ui.focusSearch = true }
                 .keyboardShortcut("f")
             Divider()
+            Button(ui.showsSidebar ? "Hide Sidebar" : "Show Sidebar") { ui.showsSidebar.toggle() }
+                .keyboardShortcut("s", modifiers: [.command, .control])
+                .disabled(!ui.isWide)
             Button("Portrait Layout") { app.window.switchTo(horizontal: false) }
                 .keyboardShortcut("1", modifiers: [.command, .option])
             Button("Horizontal Layout") { app.window.switchTo(horizontal: true) }
