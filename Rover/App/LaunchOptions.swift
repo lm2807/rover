@@ -11,6 +11,7 @@ import Foundation
 ///   -noSources             sample mode with nothing connected (onboarding)
 ///   -wide                  open in the horizontal layout
 ///   -settings              open Settings at launch
+///   -settingsTab reminders open Settings on this tab (jira, slack, reminders, general)
 enum LaunchOptions {
     private static let arguments = ProcessInfo.processInfo.arguments
 
@@ -20,6 +21,7 @@ enum LaunchOptions {
     static var noSources: Bool { arguments.contains("-noSources") }
     static var wide: Bool { arguments.contains("-wide") }
     static var settings: Bool { arguments.contains("-settings") }
+    static var settingsTab: String? { value("-settingsTab") }
     static var view: TaskView? { value("-view").flatMap(TaskView.init(rawValue:)) }
     static var select: String? { value("-select") }
     static var sheet: String? { value("-sheet") }

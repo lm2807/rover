@@ -78,6 +78,8 @@ final class RemindersConnector: SourceConnector {
     struct ReminderList: Identifiable, Hashable {
         var id: String
         var title: String
+        /// The account it lives in (iCloud, Exchange, On My Mac…).
+        var account: String
         var isWritable: Bool
         var isIncluded: Bool
     }
@@ -85,13 +87,14 @@ final class RemindersConnector: SourceConnector {
     var allLists: [ReminderList] {
         guard authorization == .fullAccess else { return [] }
         return store.calendars(for: .reminder)
-            .map { ReminderList(id: $0.calendarIdentifier, title: $0.title, isWritable: $0.allowsContentModifications,
+            .map { ReminderList(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "Other",
+                                isWritable: $0.allowsContentModifications,
                                 isIncluded: !excludedLists.contains($0.calendarIdentifier)) }
             .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
     }
 
-    func setIncluded(_ included: Bool, list id: String) {
-        if included { excludedLists.remove(id) } else { excludedLists.insert(id) }
+    func setIncluded(_ included: Bool, lists ids: [String]) {
+        if included { excludedLists.subtract(ids) } else { excludedLists.formUnion(ids) }
         defaults.set(Array(excludedLists), forKey: "reminders.excluded")
     }
 

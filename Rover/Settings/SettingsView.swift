@@ -2,13 +2,14 @@ import SwiftUI
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
+    @State private var tab = LaunchOptions.settingsTab ?? "jira"
 
     var body: some View {
-        TabView {
-            Tab("Jira", systemImage: SourceKind.jira.symbol) { JiraSettings() }
-            Tab("Slack", systemImage: SourceKind.slack.symbol) { SlackSettings() }
-            Tab("Reminders", systemImage: SourceKind.reminders.symbol) { RemindersSettings() }
-            Tab("General", systemImage: "gearshape") { GeneralSettings() }
+        TabView(selection: $tab) {
+            Tab("Jira", systemImage: SourceKind.jira.symbol, value: "jira") { JiraSettings() }
+            Tab("Slack", systemImage: SourceKind.slack.symbol, value: "slack") { SlackSettings() }
+            Tab("Reminders", systemImage: SourceKind.reminders.symbol, value: "reminders") { RemindersSettings() }
+            Tab("General", systemImage: "gearshape", value: "general") { GeneralSettings() }
         }
         .scaledFrame(width: 520)
         .frame(minHeight: 460)
@@ -333,6 +334,52 @@ struct SlackSettings: View {
 
 // MARK: - Reminders
 
+/// A checkbox per Reminders list, grouped by account when there's more than one.
+struct ReminderListsSection: View {
+    let lists: [RemindersConnector.ReminderList]
+    let setIncluded: (Bool, [String]) -> Void
+
+    var body: some View {
+        let accounts = Dictionary(grouping: lists, by: \.account)
+        let names = accounts.keys.sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let shown = lists.filter(\.isIncluded).count
+        Section {
+            if lists.isEmpty {
+                Text("There are no lists in Reminders yet.").foregroundStyle(.secondary)
+            }
+            ForEach(names, id: \.self) { name in
+                if names.count > 1 {
+                    Text(name).scaledFont(.caption, weight: .semibold).foregroundStyle(.secondary)
+                }
+                ForEach(accounts[name] ?? []) { list in
+                    Toggle(isOn: Binding(get: { list.isIncluded }, set: { setIncluded($0, [list.id]) })) {
+                        HStack(spacing: 6) {
+                            Text(list.title)
+                            if !list.isWritable { Text("Read-only").scaledFont(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                    .toggleStyle(.checkbox)
+                }
+            }
+        } header: {
+            HStack {
+                Text("Lists to sync")
+                Spacer()
+                Button("Select All") { setIncluded(true, lists.map(\.id)) }
+                    .disabled(shown == lists.count)
+                Button("Select None") { setIncluded(false, lists.map(\.id)) }
+                    .disabled(shown == 0)
+            }
+            .buttonStyle(.link)
+            .scaledFont(.callout)
+        } footer: {
+            Text("\(shown) of \(lists.count) lists sync. Rover hides unchecked lists and doesn't change them. New lists you make in Reminders are checked automatically.")
+                .scaledFont(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
 struct RemindersSettings: View {
     @Environment(AppModel.self) private var app
     @Environment(TaskStore.self) private var store
@@ -368,30 +415,16 @@ struct RemindersSettings: View {
                         }
                     }
                 } else {
-                    Section {
-                        ForEach(reminders.allLists) { list in
-                            Toggle(isOn: Binding(get: { list.isIncluded }, set: {
-                                reminders.setIncluded($0, list: list.id)
-                                store.didConnect(.reminders)
-                            })) {
-                                HStack {
-                                    Text(list.title)
-                                    if !list.isWritable { Text("Read-only").scaledFont(.caption).foregroundStyle(.secondary) }
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("Lists to show")
-                    } footer: {
-                        Text("Reminders changes show up in Rover right away.")
-                            .scaledFont(.caption).foregroundStyle(.secondary)
+                    ReminderListsSection(lists: reminders.allLists) { included, ids in
+                        reminders.setIncluded(included, lists: ids)
+                        store.didConnect(.reminders)
                     }
                 }
             }
             .formStyle(.grouped)
             .onAppear { reminders.refreshAuthorization() }
         } else {
-            SampleNote()
+            SampleReminderLists()
         }
     }
 
@@ -451,6 +484,27 @@ struct GeneralSettings: View {
             Section("Your data") {
                 Text("Rover keeps a copy of your tasks on this Mac so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Tokens are in your Keychain. Nothing is sent anywhere except to Jira and Slack themselves.")
                     .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Made-up lists so the list picker can be tried with -sampleData.
+private struct SampleReminderLists: View {
+    @State private var lists: [RemindersConnector.ReminderList] = [
+        .init(id: "1", title: "Personal", account: "iCloud", isWritable: true, isIncluded: true),
+        .init(id: "2", title: "Grocery", account: "iCloud", isWritable: true, isIncluded: false),
+        .init(id: "3", title: "Travel", account: "iCloud", isWritable: true, isIncluded: true),
+        .init(id: "4", title: "Family", account: "iCloud", isWritable: false, isIncluded: true),
+        .init(id: "5", title: "Tasks", account: "Exchange", isWritable: true, isIncluded: true),
+    ]
+
+    var body: some View {
+        Form {
+            Section { Text("Sample lists (-sampleData). Your real lists show here when Reminders is connected.").scaledFont(.caption).foregroundStyle(.secondary) }
+            ReminderListsSection(lists: lists) { included, ids in
+                for index in lists.indices where ids.contains(lists[index].id) { lists[index].isIncluded = included }
             }
         }
         .formStyle(.grouped)
