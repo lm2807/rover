@@ -1,0 +1,99 @@
+# Rover
+
+*Your tasks, wherever they live.*
+
+Rover is a personal task list for macOS that gathers actionable items from **Jira**, **Slack Lists** and **Apple Reminders**. Each service stays the source of truth: when you complete, edit or create a task in Rover, Rover saves it in that service, and only shows it as saved once the service confirms.
+
+The main window is a narrow portrait panel. Widen it past 720 pt (or choose View › Horizontal Layout, ⌥⌘2) for a sidebar + list + detail layout with the same tasks and actions. Window › Keep on Top (⌥⌘T) floats it above other windows.
+
+## Decisions (2026-11-05)
+
+| Question from the spec | Decision |
+|---|---|
+| What counts as a Slack task? | **Slack List items only.** See [Slack](#slack) below. |
+| Mac panel behavior | A normal resizable window (default 380×860) with an optional Keep on Top. Size is remembered per layout. |
+| iOS | **Mac first; iOS later.** Code outside `App/`, `Views/` and `Settings/` avoids AppKit, so an iOS destination can be added. |
+| Backend / sync | **Local only.** No Rover server. Each source is read directly from the Mac. |
+| Jira | **Jira Cloud** (`*.atlassian.net`), email + API token. |
+
+## Sources
+
+### Jira
+- Connect in Settings › Jira with your site, email and an **API token without scopes** ([create one](https://id.atlassian.com/manage-profile/security/api-tokens)). Rover checks it against `/rest/api/3/myself` before saving it to the Keychain. (Atlassian's Cloud OAuth still needs a client secret, which a desktop app can't keep, so Rover doesn't use it.)
+- **Which issues:** a JQL filter (default `assignee = currentUser()`). Rover wraps it in `(filter) AND (statusCategory != Done OR statusCategoryChangedDate >= -14d)` and uses `POST /rest/api/3/search/jql`.
+- **Complete / reopen** never assumes a workflow. Rover reads `GET /issue/{id}/transitions?expand=transitions.fields` and uses transitions into (or out of) the *Done* status category:
+  - one transition: it's used;
+  - several, or a required Resolution: you pick (each resolution is a separate choice);
+  - other required fields, or no such transition: Rover says why and offers Open in Jira.
+- **Edit** checks `editmeta` and disables Summary or Due date when the issue's edit screen doesn't have them.
+- **Create** lists projects you can create in, then their issue types, and checks `createmeta`. It refuses (with the field names) when the type needs fields Rover can't fill. It assigns the issue to you when the assignee field is available, so it matches the default filter.
+
+### Slack
+**Source-of-truth model.** Slack messages are never tasks on their own. Slack's "Later"/To-dos has no public API (only an undocumented web-client endpoint, which Rover doesn't use). Rover works with **Slack Lists** through the public Lists API (`slackLists.items.*`, Sept 2025):
+
+- A **Slack List item is the task**, and Slack is its source of truth. Completing, editing or creating one changes it in the List in Slack.
+- To track a message, use New Task › Slack Lists and paste the message link. Rover creates a **List item** in the List you choose and fills its Message (or Link) column with the message link. The message itself doesn't change.
+- Rover never keeps app-only "Slack tasks". Everything it shows from Slack is a real List item.
+
+Details:
+- Setup: create a Slack app from the manifest in Settings › Slack (user scopes: `lists:read`, `lists:write`, and `channels`/`groups`/`im`/`mpim:history` to read a linked message's text), install it, and paste its **User OAuth Token**.
+- **Lists are added by link** (in Slack: open the List › Copy link), because Slack has no API that lists your Lists. Lists need a paid Slack plan.
+- Columns: the primary column is the title. *Completed* is a `todo_completed` / `completed` column, or a checkbox named like "Done". *Due* is `todo_due_date` / `due_date`, or a date column named "Due". A List without a completion column is shown, but Rover disables Complete and says why.
+- **Open in Slack** opens the List: Slack doesn't document links to single List items.
+
+### Apple Reminders
+- Connect asks macOS for Reminders access. macOS only offers full access for reminders. Lists can be hidden in Settings, and read-only lists can't be changed from Rover.
+- Changes made in Reminders appear right away (EventKit change notifications).
+- Disconnect stops Rover reading Reminders. The macOS permission stays until you turn it off in System Settings › Privacy & Security › Reminders (Settings links there).
+
+## Sync behavior
+- **Identity:** each task is `source + the source's stable ID` (Jira issue ID, `listID/rowID`, reminder identifier), so refetching updates rows instead of duplicating them.
+- **Refresh:** on launch; every 5 min while open (5/15/30/manual in Settings); when Rover comes back to the front after ≥1 min; on ⌘R. Jira and Slack don't push changes, so their edits appear on the next refresh. Reminders updates immediately.
+- **Writes:** every change is stored as a *pending write* (on disk too) and shown as "Saving to Jira…". Before writing, Rover re-reads the item from the source:
+  - If the source changed **the same field** since your edit, Rover shows a **conflict** (Keep Mine / Use Jira's) and overwrites nothing.
+  - If the source changed other fields, those are kept and your change is applied.
+  - On failure the change stays, with the source's message plus **Retry** and **Discard**. Offline or rate-limited writes wait and retry automatically.
+  - A completion isn't drawn as done (filled check, strikethrough) until the source confirms it.
+- **Credentials expiring or revoked:** the source shows "needs reconnecting", and unsaved changes stay until you reconnect or discard them.
+- **Disconnect** forgets that source's token, cached items and unsaved changes (the confirmation says how many). Nothing changes in the source.
+- Items done in the last 14 days show in Completed. Due dates are only shown when the source has them. Rover never makes them up.
+
+## Privacy
+- Tokens live in the login Keychain (this Mac only) and are never logged.
+- The local copy (`~/Library/Containers/com.danberman.rover/Data/Library/Application Support/Rover/tasks.json`) holds the fields needed to show and sync tasks, plus pending writes.
+- The app is sandboxed and talks only to your Jira site and `slack.com`. There's no Rover backend.
+
+## Build and run
+
+Requires Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
+
+```sh
+scripts/dev.sh                     # build (Debug) and run with your real sources
+scripts/dev.sh -sampleData         # made-up tasks; nothing is saved or sent
+scripts/dev.sh -sampleData -sampleStates -select runbook -wide
+scripts/shot.sh build/shots/x      # screenshot Rover's windows
+xcodebuild -project Rover.xcodeproj -scheme Rover -destination 'platform=macOS,arch=arm64' test
+```
+
+Launch options are documented in `Rover/App/LaunchOptions.swift`. The icon art is drawn by `scripts/draw-icon.swift`. To build under your own team, copy `Local.example.xcconfig` to `Local.xcconfig`.
+
+### Layout
+```
+Rover/Model      TaskItem, TaskChange, Due/CalendarDay, capabilities
+Rover/Sources    SourceConnector protocol + Jira/, Slack/, Reminders/, Sample/
+Rover/Sync       TaskStore (pending writes, conflicts, refresh), TaskQuery (views), Persistence
+Rover/Views      portrait panel, horizontal layout, rows, sheets
+Rover/Settings   per-source connect / reconnect / disconnect
+RoverTests       sync engine, views, Jira/Slack/Reminders mapping
+```
+
+## Status
+
+Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 39 unit tests.
+
+**Not yet exercised against live accounts**, and worth checking on first connect:
+- Slack: writing a `todo_completed` cell as `{"checkbox": true}`, and clearing a due date with `"date": []`. Slack documents neither, so if Slack rejects them, Rover shows Slack's error instead of pretending.
+- Jira: transitions and create flows on your real projects' workflows.
+- Reminders: the `x-apple-reminderkit://` deep link that opens a specific reminder isn't a documented URL scheme.
+
+Next: iOS/iPad companion (same model and connectors, native layout).

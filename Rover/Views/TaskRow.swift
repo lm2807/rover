@@ -1,0 +1,117 @@
+import SwiftUI
+
+/// One task in the list: done button, title, then source, reference, place and
+/// due date on one line. In the portrait panel the selected row opens up to
+/// show the rest (progressive disclosure); the horizontal layout uses the
+/// detail pane instead.
+struct TaskRow: View {
+    let task: DisplayTask
+    var expanded = false
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            CompletionButton(task: task)
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+            VStack(alignment: .leading, spacing: 4) {
+                Text(task.item.title)
+                    .font(.body)
+                    .strikethrough(task.isConfirmedDone, color: .secondary)
+                    .foregroundStyle(task.isConfirmedDone ? .secondary : .primary)
+                    .lineLimit(expanded ? nil : 2)
+                    .fixedSize(horizontal: false, vertical: true)
+                MetadataLine(item: task.item)
+                if task.write != nil || task.changedElsewhere {
+                    SyncStateView(task: task)
+                }
+                if expanded {
+                    TaskDetails(task: task, compact: true)
+                        .padding(.top, 4)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.vertical, 5)
+        .contentShape(.rect)
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// "Jira · PLAT-412 · Platform · Overdue · Nov 3", wrapping as needed.
+struct MetadataLine: View {
+    let item: TaskItem
+
+    var body: some View {
+        FlowLayout(spacing: 6, lineSpacing: 3) {
+            SourceBadge(source: item.source)
+            if let reference = item.reference {
+                Text(reference)
+                    .font(.caption.monospaced())
+                    .foregroundStyle(.secondary)
+            }
+            if let container = item.container {
+                Text(container)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            if let due = item.due {
+                DueLabel(due: due, isCompleted: item.isCompleted)
+                    .font(.caption)
+            }
+            if item.messageURL != nil {
+                Image(systemName: "text.bubble")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .help("Linked to a Slack message")
+                    .accessibilityLabel("Linked to a Slack message")
+            }
+        }
+    }
+}
+
+/// Lays children out left to right, wrapping onto new lines in a narrow window.
+struct FlowLayout: Layout {
+    var spacing: CGFloat = 6
+    var lineSpacing: CGFloat = 4
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? .infinity
+        let rows = arrange(subviews, width: width)
+        let height = rows.reduce(0) { $0 + $1.height } + CGFloat(max(rows.count - 1, 0)) * lineSpacing
+        let used = rows.map(\.width).max() ?? 0
+        return CGSize(width: proposal.width ?? used, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(subviews, width: bounds.width) {
+            var x = bounds.minX
+            for index in row.indices {
+                let size = subviews[index].sizeThatFits(.init(width: bounds.width, height: nil))
+                subviews[index].place(at: CGPoint(x: x, y: y + (row.height - size.height) / 2), proposal: .init(width: min(size.width, bounds.width), height: size.height))
+                x += min(size.width, bounds.width) + spacing
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row { var indices: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(_ subviews: Subviews, width: CGFloat) -> [Row] {
+        var rows: [Row] = []
+        var current = Row()
+        for index in subviews.indices {
+            let size = subviews[index].sizeThatFits(.init(width: width, height: nil))
+            let itemWidth = min(size.width, width)
+            if !current.indices.isEmpty, current.width + spacing + itemWidth > width {
+                rows.append(current)
+                current = Row()
+            }
+            current.width += (current.indices.isEmpty ? 0 : spacing) + itemWidth
+            current.height = max(current.height, size.height)
+            current.indices.append(index)
+        }
+        if !current.indices.isEmpty { rows.append(current) }
+        return rows
+    }
+}

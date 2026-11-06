@@ -1,0 +1,210 @@
+import EventKit
+import Foundation
+import Observation
+
+/// Apple Reminders through EventKit, on this Mac. macOS has no narrower
+/// permission than full access for reminders, so Rover asks for that, and
+/// only after you choose Connect.
+@MainActor
+@Observable
+final class RemindersConnector: SourceConnector {
+    let kind = SourceKind.reminders
+
+    /// Rover follows Reminders (the user chose Connect and hasn't disconnected).
+    private(set) var enabled: Bool
+    private(set) var authorization: EKAuthorizationStatus
+    /// Lists the user chose to leave out, by calendar identifier.
+    private(set) var excludedLists: Set<String>
+    /// Called when Reminders changes, in Rover or elsewhere.
+    var onChange: (() -> Void)?
+
+    private let store = EKEventStore()
+    private let defaults: UserDefaults
+    @ObservationIgnored private var observer: (any NSObjectProtocol)?
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        enabled = defaults.bool(forKey: "reminders.enabled")
+        excludedLists = Set(defaults.stringArray(forKey: "reminders.excluded") ?? [])
+        authorization = EKEventStore.authorizationStatus(for: .reminder)
+        observer = NotificationCenter.default.addObserver(forName: .EKEventStoreChanged, object: store, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.onChange?() }
+        }
+    }
+
+    static let privacySettingsURL = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Reminders")!
+
+    var connection: ConnectionState {
+        guard enabled else { return .notConnected }
+        switch authorization {
+        case .fullAccess:
+            let lists = store.calendars(for: .reminder)
+            let shown = lists.filter { !excludedLists.contains($0.calendarIdentifier) }.count
+            return .connected(account: shown == lists.count ? "All lists on this Mac" : "\(shown) of \(lists.count) lists")
+        case .notDetermined:
+            return .notConnected
+        default:
+            return .needsAttention(Self.deniedMessage)
+        }
+    }
+
+    static let deniedMessage = "Rover doesn't have access to Reminders. Turn it on in System Settings › Privacy & Security › Reminders."
+
+    func connect() async throws {
+        do {
+            let granted = try await store.requestFullAccessToReminders()
+            authorization = EKEventStore.authorizationStatus(for: .reminder)
+            guard granted else { throw SourceError.forbidden(Self.deniedMessage) }
+        } catch let error as SourceError {
+            throw error
+        } catch {
+            throw SourceError.server("Rover couldn't ask for Reminders access: \(error.localizedDescription)")
+        }
+        enabled = true
+        defaults.set(true, forKey: "reminders.enabled")
+    }
+
+    /// Stops reading Reminders. macOS keeps the permission until you turn it off in System Settings.
+    func disconnect() {
+        enabled = false
+        defaults.set(false, forKey: "reminders.enabled")
+    }
+
+    /// Re-reads the permission (the user may have changed it in System Settings).
+    func refreshAuthorization() {
+        authorization = EKEventStore.authorizationStatus(for: .reminder)
+    }
+
+    struct ReminderList: Identifiable, Hashable {
+        var id: String
+        var title: String
+        var isWritable: Bool
+        var isIncluded: Bool
+    }
+
+    var allLists: [ReminderList] {
+        guard authorization == .fullAccess else { return [] }
+        return store.calendars(for: .reminder)
+            .map { ReminderList(id: $0.calendarIdentifier, title: $0.title, isWritable: $0.allowsContentModifications,
+                                isIncluded: !excludedLists.contains($0.calendarIdentifier)) }
+            .sorted { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+    }
+
+    func setIncluded(_ included: Bool, list id: String) {
+        if included { excludedLists.remove(id) } else { excludedLists.insert(id) }
+        defaults.set(Array(excludedLists), forKey: "reminders.excluded")
+    }
+
+    // MARK: - Reading
+
+    private func requireAccess() throws {
+        refreshAuthorization()
+        guard authorization == .fullAccess else { throw SourceError.unauthorized(.reminders, Self.deniedMessage) }
+    }
+
+    func fetchAll() async throws -> [TaskItem] {
+        try requireAccess()
+        let calendars = store.calendars(for: .reminder).filter { !excludedLists.contains($0.calendarIdentifier) }
+        guard !calendars.isEmpty else { return [] }
+        let open = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: calendars)
+        let done = store.predicateForCompletedReminders(withCompletionDateStarting: .now.addingTimeInterval(-14 * 24 * 3600),
+                                                        ending: .now, calendars: calendars)
+        return await Self.reminders(in: store, matching: open) + Self.reminders(in: store, matching: done)
+    }
+
+    nonisolated private static func reminders(in store: EKEventStore, matching predicate: NSPredicate) async -> [TaskItem] {
+        await withCheckedContinuation { continuation in
+            store.fetchReminders(matching: predicate) { reminders in
+                continuation.resume(returning: (reminders ?? []).map(item(from:)))
+            }
+        }
+    }
+
+    func fetch(_ id: TaskID) async throws -> TaskItem? {
+        try requireAccess()
+        return (store.calendarItem(withIdentifier: id.itemID) as? EKReminder).map(Self.item(from:))
+    }
+
+    nonisolated static func item(from reminder: EKReminder) -> TaskItem {
+        let writable = reminder.calendar?.allowsContentModifications ?? false
+        let readOnly = Support.no("This Reminders list is read-only.")
+        return TaskItem(
+            id: TaskID(source: .reminders, itemID: reminder.calendarItemIdentifier),
+            title: reminder.title ?? "",
+            isCompleted: reminder.isCompleted,
+            completedAt: reminder.completionDate,
+            due: due(from: reminder.dueDateComponents),
+            container: reminder.calendar?.title,
+            containerID: reminder.calendar?.calendarIdentifier,
+            openURL: URL(string: "x-apple-reminderkit://REMCDReminder/\(reminder.calendarItemIdentifier)"),
+            sourceUpdatedAt: reminder.lastModifiedDate,
+            capabilities: Capabilities(complete: writable ? .yes : readOnly, editTitle: writable ? .yes : readOnly,
+                                       editDue: writable ? .yes : readOnly, dueTime: true)
+        )
+    }
+
+    nonisolated static func due(from components: DateComponents?) -> Due? {
+        guard let components, let year = components.year, let month = components.month, let day = components.day else { return nil }
+        let calendarDay = CalendarDay(year: year, month: month, day: day)
+        guard components.hour != nil else { return Due(day: calendarDay) }
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = components.timeZone ?? .current
+        return Due(day: calendarDay, time: calendar.date(from: components))
+    }
+
+    nonisolated static func components(for due: Due) -> DateComponents {
+        guard let time = due.time else { return due.day.components }
+        return Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: time)
+    }
+
+    // MARK: - Writing
+
+    func apply(_ change: TaskChange, to item: TaskItem) async throws -> TaskItem {
+        try requireAccess()
+        guard let reminder = store.calendarItem(withIdentifier: item.id.itemID) as? EKReminder else {
+            throw SourceError.notFound("This reminder no longer exists.")
+        }
+        if let title = change.title { reminder.title = title }
+        if let due = change.due { reminder.dueDateComponents = due.value.map(Self.components(for:)) }
+        if let completed = change.completed { reminder.isCompleted = completed }
+        do {
+            try store.save(reminder, commit: true)
+        } catch {
+            store.reset()
+            throw SourceError.server("Reminders didn't save the change: \(error.localizedDescription)")
+        }
+        return Self.item(from: reminder)
+    }
+
+    func createTargets() async throws -> [CreateTarget] {
+        try requireAccess()
+        let defaultID = store.defaultCalendarForNewReminders()?.calendarIdentifier
+        return store.calendars(for: .reminder)
+            .filter(\.allowsContentModifications)
+            .sorted { ($0.calendarIdentifier == defaultID ? 0 : 1, $0.title) < ($1.calendarIdentifier == defaultID ? 0 : 1, $1.title) }
+            .map { CreateTarget(source: .reminders, id: $0.calendarIdentifier, name: $0.title) }
+    }
+
+    func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
+        var form = CreateForm(supportsDue: true, supportsDueTime: true)
+        if excludedLists.contains(target.id) { form.note = "This list is hidden in Rover's settings, so the reminder won't show here." }
+        return form
+    }
+
+    func create(_ task: NewTask) async throws -> TaskItem {
+        try requireAccess()
+        guard let calendar = store.calendar(withIdentifier: task.target.id) else {
+            throw SourceError.notFound("That Reminders list no longer exists.")
+        }
+        let reminder = EKReminder(eventStore: store)
+        reminder.calendar = calendar
+        reminder.title = task.title
+        reminder.dueDateComponents = task.due.map(Self.components(for:))
+        do {
+            try store.save(reminder, commit: true)
+        } catch {
+            throw SourceError.server("Reminders didn't create it: \(error.localizedDescription)")
+        }
+        return Self.item(from: reminder)
+    }
+}

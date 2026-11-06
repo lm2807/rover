@@ -1,0 +1,447 @@
+import SwiftUI
+
+struct SettingsView: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        TabView {
+            Tab("Jira", systemImage: SourceKind.jira.symbol) { JiraSettings() }
+            Tab("Slack", systemImage: SourceKind.slack.symbol) { SlackSettings() }
+            Tab("Reminders", systemImage: SourceKind.reminders.symbol) { RemindersSettings() }
+            Tab("General", systemImage: "gearshape") { GeneralSettings() }
+        }
+        .frame(width: 520)
+        .frame(minHeight: 460)
+    }
+}
+
+/// Status, last sync and problems for one source, plus Disconnect with a plain explanation.
+struct ConnectionHeader: View {
+    @Environment(TaskStore.self) private var store
+    let source: SourceKind
+    let connection: ConnectionState
+    var disconnectNote: String
+
+    @State private var confirming = false
+
+    var body: some View {
+        Section {
+            LabeledContent("Status") {
+                switch connection {
+                case .notConnected:
+                    Label("Not connected", systemImage: "circle.dashed").foregroundStyle(.secondary)
+                case .connected(let account):
+                    Label(account, systemImage: "checkmark.circle.fill").foregroundStyle(Theme.color(for: source))
+                case .needsAttention(let message):
+                    Label(message, systemImage: "exclamationmark.triangle.fill").foregroundStyle(Theme.warning)
+                }
+            }
+            if connection.isConnected {
+                let status = store.status[source]
+                LabeledContent("Last updated") {
+                    Text(status?.lastSync.map { $0.formatted(.relative(presentation: .named)) } ?? "Not yet")
+                }
+                if let problem = status?.authProblem ?? status?.lastError {
+                    Label(problem, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Theme.warning)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer()
+                    Button("Disconnect…", role: .destructive) { confirming = true }
+                }
+            }
+        }
+        .confirmationDialog("Disconnect \(source.fullName)?", isPresented: $confirming) {
+            Button("Disconnect", role: .destructive) { store.disconnect(source) }
+        } message: {
+            let unsaved = store.pendingCount(for: source)
+            Text(disconnectNote + (unsaved > 0 ? "\n\n\(unsaved) unsaved change\(unsaved == 1 ? "" : "s") will be discarded." : ""))
+        }
+    }
+}
+
+// MARK: - Jira
+
+struct JiraSettings: View {
+    @Environment(AppModel.self) private var app
+    @Environment(TaskStore.self) private var store
+    @Environment(\.openURL) private var openURL
+
+    @State private var site = ""
+    @State private var email = ""
+    @State private var token = ""
+    @State private var filter = ""
+    @State private var editingCredentials = false
+    @State private var busy = false
+    @State private var message: String?
+    @State private var filterMessage: String?
+
+    var body: some View {
+        if let jira = app.jira {
+            Form {
+                ConnectionHeader(source: .jira, connection: jira.connection,
+                                 disconnectNote: "Rover will forget your API token and remove Jira issues from this Mac. Nothing changes in Jira.")
+
+                if !jira.connection.isConnected || editingCredentials || store.status[.jira]?.authProblem != nil {
+                    Section {
+                        TextField("Site", text: $site, prompt: Text("yourcompany.atlassian.net"))
+                        TextField("Email", text: $email, prompt: Text("you@yourcompany.com"))
+                        SecureField("API token", text: $token)
+                        if let message {
+                            Text(message).font(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack {
+                            Button("Create an API Token…") {
+                                openURL(URL(string: "https://id.atlassian.com/manage-profile/security/api-tokens")!)
+                            }
+                            Spacer()
+                            if busy { ProgressView().controlSize(.small) }
+                            Button(jira.connection.isConnected ? "Reconnect" : "Connect") { Task { await connect(jira) } }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(busy || site.isEmpty || email.isEmpty || token.isEmpty)
+                        }
+                    } header: {
+                        Text(jira.connection.isConnected ? "Reconnect" : "Connect Jira Cloud")
+                    } footer: {
+                        Text("Use an API token without scopes (Create API token, not Create API token with scopes). Rover checks it with Jira, then keeps it in your Keychain on this Mac. Rover can do what your Jira account can do, and nothing more.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                } else {
+                    Section {
+                        Button("Change Account or Token…") { editingCredentials = true }
+                    }
+                }
+
+                if jira.connection.isConnected {
+                    Section {
+                        TextField("Issues", text: $filter, prompt: Text(JiraConnector.defaultFilter), axis: .vertical)
+                            .font(.body.monospaced())
+                            .lineLimit(1...4)
+                        if let filterMessage {
+                            Text(filterMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack {
+                            Button("Use Default") { filter = JiraConnector.defaultFilter }
+                            Spacer()
+                            Button("Save Filter") { Task { await saveFilter(jira) } }
+                                .disabled(busy || filter == jira.filter)
+                        }
+                    } header: {
+                        Text("Which issues")
+                    } footer: {
+                        Text("A JQL filter. Rover shows matching issues that are open, plus ones done in the last two weeks. New issues are assigned to you when Jira allows it, so they match the default filter.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .onAppear {
+                site = jira.site ?? ""
+                email = jira.email ?? ""
+                filter = jira.filter
+            }
+        } else {
+            SampleNote()
+        }
+    }
+
+    private func connect(_ jira: JiraConnector) async {
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            try await jira.connect(site: site, email: email, token: token)
+            token = ""
+            editingCredentials = false
+            store.didConnect(.jira)
+        } catch {
+            message = SourceError.from(error, source: .jira).localizedDescription
+        }
+    }
+
+    private func saveFilter(_ jira: JiraConnector) async {
+        busy = true
+        defer { busy = false }
+        do {
+            try await jira.setFilter(filter)
+            filter = jira.filter
+            filterMessage = "Saved."
+            store.didConnect(.jira)
+        } catch {
+            filterMessage = "Jira didn't accept that filter: \(SourceError.from(error, source: .jira).localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Slack
+
+struct SlackSettings: View {
+    @Environment(AppModel.self) private var app
+    @Environment(TaskStore.self) private var store
+    @Environment(\.openURL) private var openURL
+
+    @State private var token = ""
+    @State private var listLink = ""
+    @State private var busy = false
+    @State private var message: String?
+    @State private var listMessage: String?
+    @State private var copied = false
+
+    var body: some View {
+        if let slack = app.slack {
+            Form {
+                ConnectionHeader(source: .slack, connection: slack.connection,
+                                 disconnectNote: "Rover will forget its Slack token and your Lists, and remove Slack items from this Mac. Nothing changes in Slack. You can also remove Rover's Slack app from your workspace.")
+
+                Section {
+                    Text("Rover shows items from the Slack Lists you add here. Completing or editing one changes it in the List in Slack. Slack messages aren't tasks on their own: to track one, create a List item from it in New Task, and the item links back to the message.")
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                } header: {
+                    Text("How Slack works in Rover")
+                }
+
+                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil {
+                    Section {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("1. Create a Slack app from Rover's manifest (it asks only for Lists and message-reading permissions).")
+                            HStack {
+                                Button(copied ? "Copied" : "Copy Manifest") {
+                                    NSPasteboard.general.clearContents()
+                                    NSPasteboard.general.setString(Self.manifest, forType: .string)
+                                    copied = true
+                                }
+                                Button("Open Slack Apps…") { openURL(URL(string: "https://api.slack.com/apps?new_app=1")!) }
+                            }
+                            Text("2. Choose From a manifest, paste it, then Install to Workspace.")
+                            Text("3. Copy the User OAuth Token from OAuth & Permissions and paste it here.")
+                        }
+                        .font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
+                        SecureField("User OAuth Token", text: $token, prompt: Text("xoxp-…"))
+                        if let message {
+                            Text(message).font(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
+                        }
+                        HStack {
+                            Spacer()
+                            if busy { ProgressView().controlSize(.small) }
+                            Button(slack.connection.isConnected ? "Reconnect" : "Connect") { Task { await connect(slack) } }
+                                .keyboardShortcut(.defaultAction)
+                                .disabled(busy || token.isEmpty)
+                        }
+                    } header: {
+                        Text("Connect Slack")
+                    } footer: {
+                        Text("Lists need a paid Slack plan. The token stays in your Keychain on this Mac.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                if slack.connection.isConnected {
+                    Section {
+                        if slack.lists.isEmpty {
+                            Text("No Lists yet.").foregroundStyle(.secondary)
+                        }
+                        ForEach(slack.lists) { list in
+                            HStack(alignment: .firstTextBaseline) {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(list.title)
+                                    if let error = slack.listErrors[list.id] {
+                                        Label(error, systemImage: "exclamationmark.triangle")
+                                            .font(.caption).foregroundStyle(Theme.warning)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                    }
+                                }
+                                Spacer()
+                                Button("Remove", role: .destructive) {
+                                    slack.removeList(list.id)
+                                    store.didConnect(.slack)
+                                }
+                                .buttonStyle(.borderless)
+                            }
+                        }
+                        HStack {
+                            TextField("List link", text: $listLink, prompt: Text("https://…slack.com/lists/…"))
+                                .onSubmit { Task { await addList(slack) } }
+                            Button("Add") { Task { await addList(slack) } }
+                                .disabled(busy || listLink.isEmpty)
+                        }
+                        if let listMessage {
+                            Text(listMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        }
+                    } header: {
+                        Text("Lists")
+                    } footer: {
+                        Text("In Slack, open a List and choose Copy link. Slack has no way for apps to list your Lists, so add each one here. To-do Lists work best: their Completed and Due date columns map to Rover's.")
+                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+        } else {
+            SampleNote()
+        }
+    }
+
+    private func connect(_ slack: SlackConnector) async {
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            try await slack.connect(token: token)
+            token = ""
+            store.didConnect(.slack)
+        } catch {
+            message = SourceError.from(error, source: .slack).localizedDescription
+        }
+    }
+
+    private func addList(_ slack: SlackConnector) async {
+        busy = true
+        listMessage = nil
+        defer { busy = false }
+        do {
+            try await slack.addList(listLink)
+            listLink = ""
+            store.didConnect(.slack)
+        } catch {
+            listMessage = SourceError.from(error, source: .slack).localizedDescription
+        }
+    }
+
+    /// Only the user-token scopes Rover uses.
+    static let manifest = """
+    display_information:
+      name: Rover
+      description: Shows your Slack List items in Rover and saves your changes back to them.
+    oauth_config:
+      scopes:
+        user:
+          - lists:read
+          - lists:write
+          - channels:history
+          - groups:history
+          - im:history
+          - mpim:history
+    settings:
+      org_deploy_enabled: false
+      socket_mode_enabled: false
+      token_rotation_enabled: false
+    """
+}
+
+// MARK: - Reminders
+
+struct RemindersSettings: View {
+    @Environment(AppModel.self) private var app
+    @Environment(TaskStore.self) private var store
+    @Environment(\.openURL) private var openURL
+    @State private var message: String?
+
+    var body: some View {
+        if let reminders = app.reminders {
+            Form {
+                ConnectionHeader(source: .reminders, connection: reminders.connection,
+                                 disconnectNote: "Rover will stop reading Reminders and remove them from its list. Your reminders don't change. To take away Rover's access entirely, turn it off in System Settings › Privacy & Security › Reminders.")
+
+                if !reminders.connection.isConnected {
+                    Section {
+                        Text("Rover asks macOS for access to your reminders, so it can show them and save your changes back to Reminders. macOS only offers full access for reminders; you can turn it off at any time in System Settings.")
+                            .font(.callout)
+                            .fixedSize(horizontal: false, vertical: true)
+                        if let message {
+                            Text(message).font(.caption).foregroundStyle(Theme.overdue)
+                        }
+                        HStack {
+                            Spacer()
+                            Button("Connect Reminders") { Task { await connect(reminders) } }
+                                .keyboardShortcut(.defaultAction)
+                        }
+                    }
+                } else if case .needsAttention = reminders.connection {
+                    Section {
+                        Button("Open Privacy Settings…") { openURL(RemindersConnector.privacySettingsURL) }
+                        Button("Check Again") {
+                            reminders.refreshAuthorization()
+                            store.didConnect(.reminders)
+                        }
+                    }
+                } else {
+                    Section {
+                        ForEach(reminders.allLists) { list in
+                            Toggle(isOn: Binding(get: { list.isIncluded }, set: {
+                                reminders.setIncluded($0, list: list.id)
+                                store.didConnect(.reminders)
+                            })) {
+                                HStack {
+                                    Text(list.title)
+                                    if !list.isWritable { Text("Read-only").font(.caption).foregroundStyle(.secondary) }
+                                }
+                            }
+                        }
+                    } header: {
+                        Text("Lists to show")
+                    } footer: {
+                        Text("Reminders changes show up in Rover right away.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+            }
+            .formStyle(.grouped)
+            .onAppear { reminders.refreshAuthorization() }
+        } else {
+            SampleNote()
+        }
+    }
+
+    private func connect(_ reminders: RemindersConnector) async {
+        message = nil
+        do {
+            try await reminders.connect()
+            store.didConnect(.reminders)
+        } catch {
+            message = SourceError.from(error, source: .reminders).localizedDescription
+        }
+    }
+}
+
+// MARK: - General
+
+struct GeneralSettings: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        @Bindable var app = app
+        @Bindable var window = app.window
+        Form {
+            Section("Refresh") {
+                Picker("Check Jira and Slack", selection: $app.refreshMinutes) {
+                    Text("Every 5 minutes").tag(5)
+                    Text("Every 15 minutes").tag(15)
+                    Text("Every 30 minutes").tag(30)
+                    Text("Only when I refresh").tag(0)
+                }
+                Text("Jira and Slack don't notify Rover of changes, so Rover checks them on this schedule while it's open, and when you press ⌘R. Reminders updates right away.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Window") {
+                Toggle("Keep Rover on top of other windows", isOn: $window.keepOnTop)
+                Text("Narrow windows show the portrait panel; widen the window (or choose View › Horizontal Layout) for the sidebar and detail layout. Rover remembers each size.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Your data") {
+                Text("Rover keeps a copy of your tasks on this Mac so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Tokens are in your Keychain. Nothing is sent anywhere except to Jira and Slack themselves.")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+struct SampleNote: View {
+    var body: some View {
+        ContentUnavailableView("Sample Data", systemImage: "testtube.2",
+                               description: Text("Rover is showing made-up tasks (-sampleData), so there's nothing to connect."))
+    }
+}

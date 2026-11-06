@@ -1,0 +1,145 @@
+import Foundation
+import Observation
+
+/// Made-up tasks for trying layouts and states without touching real
+/// accounts (`-sampleData`), and the fake source used by the tests.
+@MainActor
+@Observable
+final class SampleConnector: SourceConnector {
+    let kind: SourceKind
+    var items: [TaskID: TaskItem]
+    var connection: ConnectionState
+    /// Titles whose writes fail, with the message to fail with.
+    var failures: [String: SourceError] = [:]
+    /// Titles that need the user to pick how to complete them (like a Jira workflow with two Done transitions).
+    var choices: [String: [CompletionChoice]] = [:]
+    var delay: Duration = .zero
+    private(set) var writes: [TaskChange] = []
+    private var nextID = 1000
+
+    init(kind: SourceKind, items: [TaskItem], connected: Bool = true) {
+        self.kind = kind
+        self.items = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        connection = connected ? .connected(account: "Sample \(kind.name)") : .notConnected
+    }
+
+    func fetchAll() async throws -> [TaskItem] {
+        try await Task.sleep(for: delay)
+        return Array(items.values)
+    }
+
+    func fetch(_ id: TaskID) async throws -> TaskItem? {
+        items[id]
+    }
+
+    func apply(_ change: TaskChange, to item: TaskItem) async throws -> TaskItem {
+        try await Task.sleep(for: delay)
+        if let error = failures[item.title] { throw error }
+        if change.completed != nil, let options = choices[item.title], !options.contains(where: { $0 == change.completionChoice }) {
+            throw SourceError.needsChoice(options)
+        }
+        guard var current = items[item.id] else { throw SourceError.notFound("Gone.") }
+        writes.append(change)
+        current = change.applied(to: current)
+        current.sourceUpdatedAt = .now
+        items[item.id] = current
+        return current
+    }
+
+    /// An edit made "in the source", outside Rover.
+    func externalEdit(_ id: TaskID, _ edit: (inout TaskItem) -> Void) {
+        guard var item = items[id] else { return }
+        edit(&item)
+        item.sourceUpdatedAt = (item.sourceUpdatedAt ?? .now).addingTimeInterval(60)
+        items[id] = item
+    }
+
+    func createTargets() async throws -> [CreateTarget] {
+        let names = Set(items.values.compactMap(\.container)).sorted()
+        return names.map { CreateTarget(source: kind, id: $0, name: $0) }
+    }
+
+    func createKinds(for target: CreateTarget) async throws -> [CreateTarget.Kind] {
+        kind == .jira ? [.init(id: "task", name: "Task"), .init(id: "bug", name: "Bug")] : []
+    }
+
+    func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
+        CreateForm(supportsDue: true, supportsDueTime: kind == .reminders, supportsMessageLink: kind == .slack,
+                   note: kind == .jira ? "Assigned to you." : nil)
+    }
+
+    func create(_ task: NewTask) async throws -> TaskItem {
+        try await Task.sleep(for: delay)
+        nextID += 1
+        let item = TaskItem(id: TaskID(source: kind, itemID: "new-\(nextID)"), title: task.title, due: task.due,
+                            container: task.target.name, reference: kind == .jira ? "NEW-\(nextID)" : nil,
+                            messageURL: task.messageURL, sourceUpdatedAt: .now,
+                            capabilities: Capabilities(dueTime: kind == .reminders))
+        items[item.id] = item
+        return item
+    }
+
+    func disconnect() {
+        connection = .notConnected
+        items = [:]
+    }
+}
+
+/// The sample data set.
+@MainActor
+enum SampleData {
+    static func connectors() -> [SampleConnector] {
+        let today = CalendarDay.today()
+        func due(_ days: Int, hour: Int? = nil) -> Due {
+            let day = today.adding(days: days)
+            guard let hour else { return Due(day: day) }
+            var components = day.components
+            components.hour = hour
+            return Due(day: day, time: Calendar.current.date(from: components))
+        }
+        let ago = { (hours: Double) in Date.now.addingTimeInterval(-hours * 3600) }
+        func jira(_ id: Int, _ key: String, _ title: String, _ project: String, _ status: String, due: Due? = nil, done: Bool = false, updated: Double) -> TaskItem {
+            TaskItem(id: TaskID(source: .jira, itemID: "\(id)"), title: title, isCompleted: done, completedAt: done ? ago(30) : nil,
+                     due: due, container: project, reference: key, status: status,
+                     openURL: URL(string: "https://example.atlassian.net/browse/\(key)"), sourceUpdatedAt: ago(updated),
+                     capabilities: Capabilities(dueTime: false))
+        }
+        func slack(_ id: Int, _ title: String, due: Due? = nil, message: Bool = false, done: Bool = false, updated: Double) -> TaskItem {
+            TaskItem(id: TaskID(source: .slack, itemID: "F0SAMPLE/Rec\(id)"), title: title, isCompleted: done, completedAt: done ? ago(5) : nil,
+                     due: due, container: "Team to-dos", openURL: URL(string: "https://example.slack.com/lists/T0SAMPLE/F0SAMPLE"),
+                     messageURL: message ? URL(string: "https://example.slack.com/archives/C0SAMPLE/p1762300000000100") : nil,
+                     sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: false))
+        }
+        func reminder(_ id: Int, _ title: String, _ list: String, due: Due? = nil, done: Bool = false, updated: Double) -> TaskItem {
+            TaskItem(id: TaskID(source: .reminders, itemID: "R\(id)"), title: title, isCompleted: done, completedAt: done ? ago(20) : nil,
+                     due: due, container: list, sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: true))
+        }
+
+        let jiraSource = SampleConnector(kind: .jira, items: [
+            jira(1, "PLAT-412", "Rotate staging TLS certificates before they expire", "Platform", "In Progress", due: due(-1), updated: 3),
+            jira(2, "IT-1088", "Offboard contractor laptops", "IT", "To Do", due: due(0), updated: 20),
+            jira(3, "PLAT-398", "Write the runbook for an identity provider outage", "Platform", "In Review", updated: 50),
+            jira(4, "SEC-77", "Review device policy exceptions", "Security", "To Do", due: due(3), updated: 8),
+            jira(5, "IT-1102", "Order replacement security keys", "IT", "Done", done: true, updated: 30),
+        ])
+        jiraSource.choices["Write the runbook for an identity provider outage"] = [
+            CompletionChoice(id: "31", label: "Done · Done", detail: "10000"),
+            CompletionChoice(id: "31", label: "Done · Won't Do", detail: "10001"),
+        ]
+        let slackSource = SampleConnector(kind: .slack, items: [
+            slack(1, "Send the onsite agenda to facilities", due: due(0), message: true, updated: 2),
+            slack(2, "Follow up on the conference room booking issue", message: true, updated: 26),
+            slack(3, "Collect feedback on the new laptop setup", due: due(5), updated: 4),
+            slack(4, "Share notes from Tuesday's planning", done: true, updated: 5),
+        ])
+        let remindersSource = SampleConnector(kind: .reminders, items: [
+            reminder(1, "Call the dentist", "Personal", due: due(-2), updated: 70),
+            reminder(2, "Pick up dry cleaning", "Personal", due: due(0, hour: 17), updated: 6),
+            reminder(3, "Renew passport", "Personal", due: due(20), updated: 100),
+            reminder(4, "Book flights for December", "Travel", updated: 40),
+            reminder(5, "Pay the electricity bill", "Personal", done: true, updated: 20),
+        ])
+        for source in [jiraSource, slackSource, remindersSource] { source.delay = .milliseconds(400) }
+        return [jiraSource, slackSource, remindersSource]
+    }
+}

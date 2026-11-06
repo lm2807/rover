@@ -1,0 +1,165 @@
+import Foundation
+import Network
+import Observation
+import SwiftUI
+
+/// What the window is showing. One window, so one of these.
+@MainActor
+@Observable
+final class UIState {
+    var view: TaskView = .all
+    var source: SourceKind?
+    var search = ""
+    var selection: TaskID?
+    var editing: TaskID?
+    var creating: CreateRequest?
+    var focusSearch = false
+    /// A short confirmation after a create ("Created in Jira").
+    var toast: String?
+
+    struct CreateRequest: Identifiable, Hashable {
+        let id = UUID()
+        var source: SourceKind?
+    }
+
+    var query: TaskQuery { TaskQuery(view: view, source: source, search: search) }
+
+    func showToast(_ message: String) {
+        toast = message
+        Task {
+            try? await Task.sleep(for: .seconds(3))
+            if toast == message { toast = nil }
+        }
+    }
+}
+
+/// Builds the sources and store, and keeps them fresh: on launch, every few
+/// minutes while Rover is open, when the network comes back, and right away
+/// when Reminders changes. Jira and Slack don't push changes to Rover, so
+/// their updates appear on the next refresh.
+@MainActor
+@Observable
+final class AppModel {
+    let store: TaskStore
+    let ui = UIState()
+    let jira: JiraConnector?
+    let slack: SlackConnector?
+    let reminders: RemindersConnector?
+    let window = WindowController()
+    let isSample: Bool
+
+    /// Minutes between automatic refreshes; 0 for manual only.
+    var refreshMinutes: Int {
+        didSet {
+            UserDefaults.standard.set(refreshMinutes, forKey: "refreshMinutes")
+            scheduleRefresh()
+        }
+    }
+
+    @ObservationIgnored private var refreshTask: Task<Void, Never>?
+    @ObservationIgnored private let pathMonitor = NWPathMonitor()
+    @ObservationIgnored private var remindersDebounce: Task<Void, Never>?
+
+    init() {
+        let defaults = UserDefaults.standard
+        refreshMinutes = defaults.object(forKey: "refreshMinutes") as? Int ?? 5
+        if LaunchOptions.sampleData {
+            isSample = true
+            let samples = LaunchOptions.noSources ? [] : SampleData.connectors()
+            store = TaskStore(connectors: samples, persistence: nil)
+            jira = nil
+            slack = nil
+            reminders = nil
+        } else {
+            isSample = false
+            let jira = JiraConnector()
+            let slack = SlackConnector()
+            let reminders = RemindersConnector()
+            self.jira = jira
+            self.slack = slack
+            self.reminders = reminders
+            store = TaskStore(connectors: [jira, slack, reminders], persistence: Persistence(url: Persistence.defaultURL))
+        }
+        reminders?.onChange = { [weak self] in self?.remindersChanged() }
+        if let view = LaunchOptions.view { ui.view = view }
+
+        pathMonitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in self?.store.isOnline = online }
+        }
+        pathMonitor.start(queue: .main)
+
+        guard !LaunchOptions.isTesting else { return }
+        Task {
+            if LaunchOptions.sampleStates { await seedSampleStates() }
+            await store.refresh()
+            applyLaunchSelection()
+        }
+        scheduleRefresh()
+    }
+
+    func refresh() {
+        Task { await store.refresh() }
+    }
+
+    /// When the app comes back to the front, catch up if it's been a while.
+    func becameActive() {
+        if let last = store.lastSync, Date.now.timeIntervalSince(last) < 60 { return }
+        refresh()
+    }
+
+    private func scheduleRefresh() {
+        refreshTask?.cancel()
+        guard refreshMinutes > 0 else { return }
+        let interval = refreshMinutes
+        refreshTask = Task { [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(interval * 60))
+                guard !Task.isCancelled else { return }
+                await self?.store.refresh()
+            }
+        }
+    }
+
+    private func remindersChanged() {
+        remindersDebounce?.cancel()
+        remindersDebounce = Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            await store.refresh([.reminders])
+        }
+    }
+
+    private func applyLaunchSelection() {
+        if let needle = LaunchOptions.select,
+           let task = store.tasks.first(where: { $0.item.title.localizedCaseInsensitiveContains(needle) }) {
+            ui.selection = task.id
+        }
+        switch LaunchOptions.sheet {
+        case "edit": ui.editing = ui.selection
+        case "create": ui.creating = .init(source: nil)
+        default: break
+        }
+    }
+
+    /// For screenshots of the sync states: one saving, one failed, one conflict, one needing a choice.
+    private func seedSampleStates() async {
+        await store.refresh()
+        let tasks = store.tasks
+        func find(_ text: String) -> TaskID? { tasks.first { $0.item.title.contains(text) }?.id }
+        if let id = find("Offboard"), let jira = store.connector(for: .jira) as? SampleConnector {
+            jira.failures["Offboard contractor laptops"] = .forbidden("Jira says you can't do that: You don't have permission to transition this issue.")
+            store.setCompleted(id, true)
+        }
+        if let id = find("Renew passport"), let reminders = store.connector(for: .reminders) as? SampleConnector {
+            store.edit(id, title: "Renew passport and visa")
+            reminders.externalEdit(id) { $0.title = "Renew passport (book appointment)" }
+            reminders.failures["Renew passport"] = .offline
+        }
+        if let id = find("runbook") { store.setCompleted(id, true) }
+        if let id = find("conference room"), let slack = store.connector(for: .slack) as? SampleConnector {
+            slack.externalEdit(id) { $0.title = "Follow up on the conference room booking issue with facilities" }
+        }
+        try? await Task.sleep(for: .seconds(1))
+    }
+}

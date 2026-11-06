@@ -1,0 +1,193 @@
+import Foundation
+import Testing
+@testable import Rover
+
+@Suite("Jira mapping")
+struct JiraTests {
+    @Test func mapsAnIssue() throws {
+        let issue: [String: Any] = [
+            "id": "10042", "key": "PLAT-412",
+            "fields": [
+                "summary": "Rotate certificates",
+                "status": ["name": "In Progress", "statusCategory": ["key": "indeterminate"]],
+                "duedate": "2026-11-10",
+                "project": ["id": "100", "key": "PLAT", "name": "Platform"],
+                "updated": "2026-11-05T10:20:30.123-0800",
+            ],
+        ]
+        let item = try #require(JiraConnector.item(from: issue, site: "acme.atlassian.net"))
+        #expect(item.id == TaskID(source: .jira, itemID: "10042"))
+        #expect(item.reference == "PLAT-412")
+        #expect(item.isCompleted == false)
+        #expect(item.due?.day == CalendarDay(year: 2026, month: 11, day: 10))
+        #expect(item.container == "Platform")
+        #expect(item.openURL?.absoluteString == "https://acme.atlassian.net/browse/PLAT-412")
+        #expect(item.sourceUpdatedAt == Date(timeIntervalSince1970: 1_793_902_830.123))
+    }
+
+    @Test func doneCategoryMeansCompleted() throws {
+        let issue: [String: Any] = ["id": "1", "key": "A-1", "fields": [
+            "summary": "x", "status": ["name": "Closed", "statusCategory": ["key": "done"]],
+            "statuscategorychangedate": "2026-11-04T08:00:00.000+0000",
+        ]]
+        let item = try #require(JiraConnector.item(from: issue, site: "a.atlassian.net"))
+        #expect(item.isCompleted)
+        #expect(item.completedAt != nil)
+    }
+
+    @Test func usesOnlyTransitionsIntoDone() {
+        let response: [String: Any] = ["transitions": [
+            ["id": "11", "name": "Start", "to": ["name": "In Progress", "statusCategory": ["key": "indeterminate"]]],
+            ["id": "31", "name": "Done", "to": ["name": "Done", "statusCategory": ["key": "done"]]],
+        ]]
+        let (choices, blocked) = JiraConnector.transitionChoices(response, completing: true)
+        #expect(choices == [CompletionChoice(id: "31", label: "Done")])
+        #expect(blocked.isEmpty)
+        let reopen = JiraConnector.transitionChoices(response, completing: false).choices
+        #expect(reopen.map(\.id) == ["11"])
+    }
+
+    @Test func requiredResolutionBecomesAChoicePerValue() {
+        let response: [String: Any] = ["transitions": [
+            ["id": "31", "name": "Resolve", "to": ["name": "Resolved", "statusCategory": ["key": "done"]],
+             "fields": ["resolution": ["required": true, "hasDefaultValue": false, "name": "Resolution",
+                                       "allowedValues": [["id": "1", "name": "Fixed"], ["id": "2", "name": "Won't Do"]]]]],
+        ]]
+        let choices = JiraConnector.transitionChoices(response, completing: true).choices
+        #expect(choices.map(\.label) == ["Resolve → Resolved · Fixed", "Resolve → Resolved · Won't Do"])
+        #expect(choices.map(\.detail) == ["1", "2"])
+    }
+
+    @Test func otherRequiredFieldsBlock() {
+        let response: [String: Any] = ["transitions": [
+            ["id": "31", "name": "Done", "to": ["name": "Done", "statusCategory": ["key": "done"]],
+             "fields": ["customfield_1": ["required": true, "hasDefaultValue": false, "name": "Root cause"]]],
+        ]]
+        let (choices, blocked) = JiraConnector.transitionChoices(response, completing: true)
+        #expect(choices.isEmpty)
+        #expect(blocked == ["Root cause"])
+    }
+
+    @Test func queryWrapsTheFilter() {
+        let query = JiraConnector.query(for: "project = PLAT ORDER BY priority DESC")
+        #expect(query == "(project = PLAT) AND (statusCategory != Done OR statusCategoryChangedDate >= -14d) ORDER BY updated DESC")
+    }
+
+    @Test func siteIsNormalized() {
+        #expect(JiraConnector.normalizedSite(" https://Acme.atlassian.net/jira/your-work ") == "acme.atlassian.net")
+    }
+
+    @Test func unauthorizedAsksToReconnect() {
+        let error = JiraConnector.error(for: HTTP.Response(status: 401, data: Data(), headers: [:]))
+        #expect(error.isAuthProblem)
+        let bad = JiraConnector.error(for: HTTP.Response(status: 400, data: Data(#"{"errorMessages":[],"errors":{"duedate":"Field 'duedate' cannot be set."}}"#.utf8), headers: [:]))
+        #expect(bad.localizedDescription == "Jira didn't accept the change: Field 'duedate' cannot be set.")
+    }
+}
+
+@Suite("Slack Lists")
+struct SlackTests {
+    /// A to-do List's schema, as in Slack's slackLists.create docs.
+    let list: [String: Any] = ["title": "Team to-dos", "list_metadata": ["schema": [
+        ["key": "name", "name": "Name", "is_primary_column": true, "type": "text", "id": "Col0NAME"],
+        ["key": "todo_completed", "name": "Completed", "is_primary_column": false, "type": "todo_completed", "id": "Col0DONE"],
+        ["key": "todo_assignee", "name": "Assignee", "type": "todo_assignee", "id": "Col0WHO"],
+        ["key": "todo_due_date", "name": "Due Date", "type": "todo_due_date", "id": "Col0DUE"],
+        ["key": "msg", "name": "Message", "type": "message", "id": "Col0MSG"],
+    ]]]
+
+    @Test func findsToDoColumns() {
+        let schema = SlackListSchema(list: list)
+        #expect(schema.title?.id == "Col0NAME")
+        #expect(schema.completed?.id == "Col0DONE")
+        #expect(schema.due?.id == "Col0DUE")
+        #expect(schema.message?.id == "Col0MSG")
+        #expect(schema.capabilities.complete.isSupported)
+    }
+
+    @Test func listWithoutCompletionSaysSo() {
+        let schema = SlackListSchema(list: ["list_metadata": ["schema": [
+            ["id": "Col1", "name": "Title", "type": "text", "is_primary_column": true],
+            ["id": "Col2", "name": "Status", "type": "select"],
+        ]]])
+        #expect(schema.completed == nil)
+        #expect(schema.capabilities.complete.reason == "This Slack List has no Completed column, so Rover can't complete its items.")
+    }
+
+    @Test func mapsAnItem() throws {
+        let schema = SlackListSchema(list: list)
+        let record: [String: Any] = [
+            "id": "Rec0SAMPLE01", "updated_timestamp": "1758744346",
+            "fields": [
+                ["column_id": "Col0NAME", "text": "Onboard new hire",
+                 "rich_text": [["type": "rich_text", "elements": [["type": "rich_text_section", "elements": [["type": "text", "text": "Onboard new hire"]]]]]]],
+                ["column_id": "Col0DONE", "value": true, "checkbox": [true]],
+                ["column_id": "Col0DUE", "value": "2025-09-19", "date": ["2025-09-19"]],
+                ["column_id": "Col0MSG", "message": [["value": "https://acme.slack.com/archives/C123/p1700000000123456", "channel_id": "C123", "ts": "1700000000.123456"]]],
+            ],
+        ]
+        let item = try #require(SlackConnector.item(from: record, listID: "F0LIST", listTitle: "Team to-dos",
+                                                     permalink: URL(string: "https://acme.slack.com/lists/T1/F0LIST"), schema: schema))
+        #expect(item.id.itemID == "F0LIST/Rec0SAMPLE01")
+        #expect(item.title == "Onboard new hire")
+        #expect(item.isCompleted)
+        #expect(item.due?.day == CalendarDay(year: 2025, month: 9, day: 19))
+        #expect(item.messageURL?.absoluteString == "https://acme.slack.com/archives/C123/p1700000000123456")
+        #expect(item.sourceUpdatedAt == Date(timeIntervalSince1970: 1_758_744_346))
+    }
+
+    @Test func checkboxCanBeAScalar() {
+        #expect(SlackListSchema.bool(["checkbox": true]))
+        #expect(SlackListSchema.bool(["checkbox": [true]]))
+        #expect(!SlackListSchema.bool(["checkbox": false]))
+        #expect(!SlackListSchema.bool(nil))
+    }
+
+    @Test func writesDocumentedCellShapes() throws {
+        let schema = SlackListSchema(list: list)
+        let message = URL(string: "https://acme.slack.com/archives/C123/p1700000000123456")!
+        let cells = schema.cells(title: "Hello", completed: true, due: .set(Due(day: CalendarDay(year: 2026, month: 1, day: 2))), messageURL: message)
+        let data = try JSONSerialization.data(withJSONObject: cells, options: .sortedKeys)
+        let json = String(decoding: data, as: UTF8.self)
+        #expect(json.contains(#"{"column_id":"Col0NAME","rich_text":[{"elements":[{"elements":[{"text":"Hello","type":"text"}],"type":"rich_text_section"}],"type":"rich_text"}]}"#))
+        #expect(json.contains(#"{"checkbox":true,"column_id":"Col0DONE"}"#))
+        #expect(json.contains(#"{"column_id":"Col0DUE","date":["2026-01-02"]}"#))
+        #expect(json.contains(#"{"column_id":"Col0MSG","message":["https:\/\/acme.slack.com\/archives\/C123\/p1700000000123456"]}"#))
+    }
+
+    @Test func parsesMessageLinks() throws {
+        let link = try #require(SlackMessageLink("https://acme.slack.com/archives/C0123ABC/p1700000000123456?thread_ts=1699999999.000100&cid=C0123ABC"))
+        #expect(link.channel == "C0123ABC")
+        #expect(link.ts == "1700000000.123456")
+        #expect(link.threadTS == "1699999999.000100")
+        #expect(SlackMessageLink("https://example.com/archives/C1/p1700000000123456") == nil)
+        #expect(SlackMessageLink("https://acme.slack.com/lists/T1/F0123456") == nil)
+    }
+
+    @Test func parsesListLinks() {
+        #expect(SlackListLink.listID(from: "https://acme.slack.com/lists/T0SAMPLE1/F1234567") == "F1234567")
+        #expect(SlackListLink.listID(from: "F0123ABC456") == "F0123ABC456")
+        #expect(SlackListLink.listID(from: "https://acme.slack.com/archives/C1/p1") == nil)
+    }
+
+    @Test func messageTextIsReadable() {
+        #expect(SlackText.title(fromMessage: "Can you check <https://x.com/a|the doc> with <@U123> &amp; <#C1|ops>?\nthanks")
+                == "Can you check the doc with @someone & #ops?")
+    }
+
+    @Test func revokedTokenAsksToReconnect() {
+        #expect(SlackConnector.error(code: "token_revoked", needed: nil).isAuthProblem)
+        #expect(SlackConnector.error(code: "missing_scope", needed: "lists:write").localizedDescription.contains("lists:write"))
+    }
+}
+
+@Suite("Reminders mapping")
+struct RemindersTests {
+    @Test func dateOnlyAndTimedDueDates() {
+        let day = RemindersConnector.due(from: DateComponents(year: 2026, month: 11, day: 10))
+        #expect(day == Due(day: CalendarDay(year: 2026, month: 11, day: 10)))
+        let timed = RemindersConnector.due(from: DateComponents(timeZone: .current, year: 2026, month: 11, day: 10, hour: 17, minute: 0))
+        #expect(timed?.time != nil)
+        #expect(RemindersConnector.components(for: day!).hour == nil)
+    }
+}

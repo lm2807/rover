@@ -1,0 +1,66 @@
+name: Rover
+options:
+  deploymentTarget:
+    macOS: "26.0"
+  createIntermediateGroups: true
+  xcodeVersion: "27.1"
+
+configFiles:
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
+
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_APPROACHABLE_CONCURRENCY: YES
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    DEAD_CODE_STRIPPING: YES
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+    STRING_CATALOG_GENERATE_SYMBOLS: YES
+    ENABLE_HARDENED_RUNTIME: YES
+
+targets:
+  # Mac first (the user's choice); the code outside App/ and Views/ avoids AppKit
+  # so an iOS destination can be added later.
+  Rover:
+    type: application
+    supportedDestinations: [macOS]
+    sources:
+      - path: Rover
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: Rover
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        # Shown by macOS when Rover asks for Reminders access.
+        INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: "Rover shows your reminders next to your Jira and Slack tasks, and saves the changes you make back to Reminders."
+        INFOPLIST_KEY_NSRemindersUsageDescription: "Rover shows your reminders next to your Jira and Slack tasks, and saves the changes you make back to Reminders."
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: Rover/Rover.entitlements
+
+  RoverTests:
+    type: bundle.unit-test
+    supportedDestinations: [macOS]
+    sources:
+      - path: RoverTests
+    dependencies:
+      - target: Rover
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover.tests
+        GENERATE_INFOPLIST_FILE: YES
+        CODE_SIGN_STYLE: Automatic
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/Rover.app/Contents/MacOS/Rover
+        BUNDLE_LOADER: $(TEST_HOST)
+
+schemes:
+  Rover:
+    build:
+      targets:
+        Rover: all
+        RoverTests: [test]
+    test:
+      targets: [RoverTests]

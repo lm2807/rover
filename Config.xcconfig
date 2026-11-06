@@ -1,0 +1,6 @@
+// Who signs Rover. To build your own, copy Local.example.xcconfig to
+// Local.xcconfig (gitignored) and set yours there.
+DEVELOPMENT_TEAM = 697LXDJ4N3
+ROVER_BUNDLE_PREFIX = com.danberman
+
+#include? "Local.xcconfig"

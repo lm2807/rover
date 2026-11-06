@@ -1,0 +1,351 @@
+import Foundation
+import Observation
+
+/// A Slack List Rover follows. Slack has no API that lists your Lists, so you add each by its link.
+nonisolated struct SlackListRef: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var title: String
+    var permalink: URL?
+}
+
+/// Slack Lists through the public Lists API (slackLists.*), with a user token
+/// from your own Slack app. List items are real Slack items: completing or
+/// editing one changes it in Slack. Messages are never tasks by themselves;
+/// "Add from a message" creates a List item that links to the message.
+@MainActor
+@Observable
+final class SlackConnector: SourceConnector {
+    let kind = SourceKind.slack
+
+    private(set) var workspace: String?
+    private(set) var userName: String?
+    private(set) var lists: [SlackListRef]
+    /// Lists that couldn't be read on the last refresh, by ID.
+    private(set) var listErrors: [String: String] = [:]
+
+    private static let tokenAccount = "slack-user-token"
+    private let defaults: UserDefaults
+    private let http: HTTP
+    private var token: String?
+    private var schemas: [String: SlackListSchema] = [:]
+
+    init(defaults: UserDefaults = .standard, http: HTTP = HTTP(), loadToken: Bool = true) {
+        self.defaults = defaults
+        self.http = http
+        workspace = defaults.string(forKey: "slack.workspace")
+        userName = defaults.string(forKey: "slack.user")
+        lists = (defaults.data(forKey: "slack.lists")).flatMap { try? JSONDecoder().decode([SlackListRef].self, from: $0) } ?? []
+        token = loadToken ? Keychain.get(Self.tokenAccount) : nil
+    }
+
+    var connection: ConnectionState {
+        guard token != nil else { return .notConnected }
+        let who = [userName, workspace].compactMap { $0 }.joined(separator: " in ")
+        return .connected(account: who.isEmpty ? "Slack" : who)
+    }
+
+    var warning: String? {
+        guard !listErrors.isEmpty else { return nil }
+        return listErrors.count == 1 ? "1 Slack List couldn't be read." : "\(listErrors.count) Slack Lists couldn't be read."
+    }
+
+    // MARK: - Connecting
+
+    func connect(token rawToken: String) async throws {
+        let token = rawToken.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard token.hasPrefix("xoxp-") || token.hasPrefix("xoxe.xoxp-") else {
+            throw SourceError.unsupported("Paste the User OAuth Token (it starts with xoxp-) from your Slack app's OAuth & Permissions page.")
+        }
+        let me = try await call("auth.test", form: [:], token: token)
+        guard Keychain.set(token, for: Self.tokenAccount) else {
+            throw SourceError.server("Rover couldn't save the token in your Keychain.")
+        }
+        self.token = token
+        workspace = me.string("team")
+        userName = me.string("user")
+        defaults.set(workspace, forKey: "slack.workspace")
+        defaults.set(userName, forKey: "slack.user")
+    }
+
+    /// Adds a List by its link (or ID) after checking Rover can read it.
+    func addList(_ link: String) async throws {
+        guard let id = SlackListLink.listID(from: link) else {
+            throw SourceError.unsupported("That doesn't look like a Slack List link. In Slack, open the List and choose Copy link.")
+        }
+        guard !lists.contains(where: { $0.id == id }) else { return }
+        let page = try await call("slackLists.items.list", json: ["list_id": id, "limit": 1, "include_list": true])
+        let list = page.dict("list") ?? [:]
+        lists.append(SlackListRef(id: id, title: Self.title(of: list) ?? "Slack List",
+                                  permalink: list.string("permalink").flatMap(URL.init(string:))))
+        schemas[id] = SlackListSchema(list: list)
+        saveLists()
+    }
+
+    func removeList(_ id: String) {
+        lists.removeAll { $0.id == id }
+        listErrors[id] = nil
+        saveLists()
+    }
+
+    func disconnect() {
+        Keychain.delete(Self.tokenAccount)
+        token = nil
+        workspace = nil
+        userName = nil
+        lists = []
+        schemas = [:]
+        listErrors = [:]
+        for key in ["slack.workspace", "slack.user", "slack.lists"] { defaults.removeObject(forKey: key) }
+    }
+
+    private func saveLists() {
+        defaults.set(try? JSONEncoder().encode(lists), forKey: "slack.lists")
+    }
+
+    private static func title(of list: [String: Any]) -> String? {
+        [list.string("title"), list.string("name")].compactMap { $0 }.first { !$0.isEmpty }
+    }
+
+    // MARK: - Reading
+
+    func fetchAll() async throws -> [TaskItem] {
+        var items: [TaskItem] = []
+        var firstError: Error?
+        for ref in lists {
+            do {
+                items += try await fetchList(ref)
+                listErrors[ref.id] = nil
+            } catch {
+                let error = SourceError.from(error, source: .slack)
+                if error.isAuthProblem || error == .offline { throw error }
+                listErrors[ref.id] = error.localizedDescription
+                firstError = firstError ?? error
+            }
+        }
+        // Every list failed: say so rather than showing an empty Slack.
+        if let firstError, items.isEmpty, listErrors.count == lists.count { throw firstError }
+        return items
+    }
+
+    private func fetchList(_ ref: SlackListRef) async throws -> [TaskItem] {
+        var items: [TaskItem] = []
+        var cursor: String?
+        var schema = schemas[ref.id] ?? SlackListSchema()
+        var title = ref.title
+        let recentCutoff = Date.now.addingTimeInterval(-14 * 24 * 3600)
+        repeat {
+            var body: [String: Any] = ["list_id": ref.id, "limit": 1000]
+            if let cursor { body["cursor"] = cursor } else { body["include_list"] = true }
+            let page = try await call("slackLists.items.list", json: body)
+            if let list = page.dict("list") {
+                schema = SlackListSchema(list: list)
+                schemas[ref.id] = schema
+                title = Self.title(of: list) ?? title
+                updateRef(ref.id, title: title, permalink: list.string("permalink").flatMap(URL.init(string:)))
+            }
+            for record in page.array("items") {
+                guard let item = Self.item(from: record, listID: ref.id, listTitle: title, permalink: ref.permalink, schema: schema) else { continue }
+                // Like the other sources: open items, plus ones finished in the last two weeks.
+                if item.isCompleted, (item.sourceUpdatedAt ?? .distantPast) < recentCutoff { continue }
+                items.append(item)
+            }
+            cursor = page.dict("response_metadata")?.string("next_cursor").flatMap { $0.isEmpty ? nil : $0 }
+        } while cursor != nil
+        return items
+    }
+
+    private func updateRef(_ id: String, title: String, permalink: URL?) {
+        guard let index = lists.firstIndex(where: { $0.id == id }) else { return }
+        let updated = SlackListRef(id: id, title: title, permalink: permalink ?? lists[index].permalink)
+        if lists[index] != updated {
+            lists[index] = updated
+            saveLists()
+        }
+    }
+
+    func fetch(_ id: TaskID) async throws -> TaskItem? {
+        let (listID, rowID) = Self.split(id)
+        do {
+            let response = try await call("slackLists.items.info", json: ["list_id": listID, "id": rowID])
+            let list = response.dict("list") ?? [:]
+            let schema = SlackListSchema(list: list)
+            schemas[listID] = schema
+            let ref = lists.first { $0.id == listID }
+            return Self.item(from: response.dict("record") ?? [:], listID: listID,
+                             listTitle: Self.title(of: list) ?? ref?.title ?? "Slack List",
+                             permalink: list.string("permalink").flatMap(URL.init(string:)) ?? ref?.permalink, schema: schema)
+        } catch SourceError.notFound {
+            return nil
+        }
+    }
+
+    static func split(_ id: TaskID) -> (list: String, row: String) {
+        let parts = id.itemID.split(separator: "/", maxSplits: 1).map(String.init)
+        return (parts.first ?? "", parts.count > 1 ? parts[1] : "")
+    }
+
+    nonisolated static func item(from record: [String: Any], listID: String, listTitle: String,
+                                 permalink: URL?, schema: SlackListSchema) -> TaskItem? {
+        guard let rowID = record.string("id") else { return nil }
+        let messageURL = SlackListSchema.messageURL(SlackListSchema.field(record, schema.message))
+            ?? SlackListSchema.linkURL(SlackListSchema.field(record, schema.link)).flatMap { SlackMessageLink($0.absoluteString)?.url }
+        let updated = record.string("updated_timestamp").flatMap(TimeInterval.init).map { Date(timeIntervalSince1970: $0) }
+        let isCompleted = SlackListSchema.bool(SlackListSchema.field(record, schema.completed))
+        let title = SlackListSchema.text(SlackListSchema.field(record, schema.title))
+        return TaskItem(
+            id: TaskID(source: .slack, itemID: "\(listID)/\(rowID)"),
+            title: (title?.isEmpty == false ? title : nil) ?? "Untitled",
+            isCompleted: isCompleted,
+            // Slack doesn't say when an item was completed; its last change is the closest it offers (used only for sorting).
+            completedAt: isCompleted ? updated : nil,
+            due: SlackListSchema.day(SlackListSchema.field(record, schema.due)).map { Due(day: $0) },
+            container: listTitle,
+            containerID: listID,
+            // Slack doesn't document links to single List items, so Open goes to the List.
+            openURL: permalink,
+            messageURL: messageURL,
+            sourceUpdatedAt: updated,
+            capabilities: schema.capabilities
+        )
+    }
+
+    // MARK: - Writing
+
+    func apply(_ change: TaskChange, to item: TaskItem) async throws -> TaskItem {
+        let (listID, rowID) = Self.split(item.id)
+        guard let schema = schemas[listID] else { throw SourceError.server("Rover hasn't read this List yet. Refresh and try again.") }
+        if change.completed != nil, let reason = schema.capabilities.complete.reason { throw SourceError.unsupported(reason) }
+        if change.due != nil, let reason = schema.capabilities.editDue.reason { throw SourceError.unsupported(reason) }
+        let cells = schema.cells(title: change.title, completed: change.completed, due: change.due).map { cell in
+            cell.merging(["row_id": rowID]) { $1 }
+        }
+        if !cells.isEmpty {
+            _ = try await call("slackLists.items.update", json: ["list_id": listID, "cells": cells])
+        }
+        guard let confirmed = try await fetch(item.id) else {
+            throw SourceError.notFound("Slack saved the change, but the item is no longer in the List.")
+        }
+        return confirmed
+    }
+
+    func createTargets() async throws -> [CreateTarget] {
+        lists.map { CreateTarget(source: .slack, id: $0.id, name: $0.title) }
+    }
+
+    func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
+        let schema = try await schema(for: target.id)
+        var blockers: [String] = []
+        if schema.title == nil { blockers.append("Rover couldn't find this List's title column.") }
+        return CreateForm(
+            supportsDue: schema.due != nil,
+            supportsMessageLink: schema.message != nil || schema.link != nil,
+            blockers: blockers,
+            note: schema.completed == nil ? "This List has no Completed column, so Rover can't complete items in it." : nil
+        )
+    }
+
+    private func schema(for listID: String) async throws -> SlackListSchema {
+        if let schema = schemas[listID] { return schema }
+        let page = try await call("slackLists.items.list", json: ["list_id": listID, "limit": 1, "include_list": true])
+        let schema = SlackListSchema(list: page.dict("list") ?? [:])
+        schemas[listID] = schema
+        return schema
+    }
+
+    func create(_ task: NewTask) async throws -> TaskItem {
+        let schema = try await schema(for: task.target.id)
+        let fields = schema.cells(title: task.title, due: task.due.map { .set($0) }, messageURL: task.messageURL)
+        let response = try await call("slackLists.items.create", json: ["list_id": task.target.id, "initial_fields": fields])
+        let ref = lists.first { $0.id == task.target.id }
+        guard let record = response.dict("item"),
+              let item = Self.item(from: record, listID: task.target.id, listTitle: ref?.title ?? task.target.name,
+                                   permalink: ref?.permalink, schema: schema) else {
+            throw SourceError.server("Slack created the item but Rover couldn't read it. Refresh to see it.")
+        }
+        return item
+    }
+
+    /// The text of a message, to suggest a title for a task made from it.
+    func messageText(_ link: SlackMessageLink) async throws -> String {
+        var form = ["channel": link.channel, "latest": link.ts, "oldest": link.ts, "inclusive": "true", "limit": "1"]
+        let method: String
+        if let thread = link.threadTS, thread != link.ts {
+            method = "conversations.replies"
+            form["ts"] = thread
+        } else {
+            method = "conversations.history"
+        }
+        do {
+            let response = try await call(method, form: form)
+            let message = response.array("messages").first { $0.string("ts") == link.ts } ?? response.array("messages").first
+            guard let text = message?.string("text") else {
+                throw SourceError.notFound("Slack didn't return that message.")
+            }
+            return SlackText.title(fromMessage: text)
+        } catch SourceError.notFound {
+            throw SourceError.notFound("Rover can't read that message. Check that you're in the channel and that Rover's Slack app has the history permissions.")
+        }
+    }
+
+    // MARK: - HTTP
+
+    private func call(_ method: String, json: [String: Any]) async throws -> [String: Any] {
+        guard let token else { throw SourceError.notConnected(.slack) }
+        let request = try URLRequest(url: URL(string: "https://slack.com/api/\(method)")!, method: "POST", json: json)
+        return try await send(request, token: token)
+    }
+
+    private func call(_ method: String, form: [String: String], token: String? = nil) async throws -> [String: Any] {
+        guard let token = token ?? self.token else { throw SourceError.notConnected(.slack) }
+        var request = URLRequest(url: URL(string: "https://slack.com/api/\(method)")!)
+        request.httpMethod = "POST"
+        var components = URLComponents()
+        components.queryItems = form.sorted { $0.key < $1.key }.map { URLQueryItem(name: $0.key, value: $0.value) }
+        request.httpBody = Data((components.percentEncodedQuery ?? "").utf8)
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        return try await send(request, token: token)
+    }
+
+    private func send(_ request: URLRequest, token: String) async throws -> [String: Any] {
+        var request = request
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        let response: HTTP.Response
+        do {
+            response = try await http.send(request)
+        } catch {
+            throw SourceError.from(error, source: .slack)
+        }
+        if response.status == 429 { throw SourceError.rateLimited(.slack, retryAfter: response.retryAfter) }
+        guard (200..<300).contains(response.status) else {
+            throw SourceError.server("Slack had a problem (HTTP \(response.status)). Try again shortly.")
+        }
+        let body = try response.json()
+        if body.bool("ok") == true { return body }
+        throw Self.error(code: body.string("error") ?? "unknown_error", needed: body.string("needed"))
+    }
+
+    nonisolated static func error(code: String, needed: String?) -> SourceError {
+        switch code {
+        case "invalid_auth", "not_authed", "account_inactive", "token_revoked", "token_expired":
+            return .unauthorized(.slack, "Slack didn't accept Rover's token. It may have expired or been revoked. Reconnect Slack in Settings.")
+        case "missing_scope":
+            return .forbidden("Rover's Slack app is missing a permission\(needed.map { " (\($0))" } ?? ""). Add it in the app's settings, reinstall the app, and reconnect.")
+        case "list_not_found":
+            return .notFound("Slack couldn't find that List, or you don't have access to it.")
+        case "record_not_found", "record_deleted", "row_not_found":
+            return .notFound("That item no longer exists in the Slack List.")
+        case "channel_not_found", "not_in_channel", "message_not_found", "thread_not_found":
+            return .notFound("Slack couldn't find that message.")
+        case "access_denied", "permission_denied", "team_access_not_granted", "restricted_action":
+            return .forbidden("Slack says you don't have permission to do that in this List.")
+        case "uneditable_column":
+            return .unsupported("Slack won't let Rover edit that column.")
+        case "paid_only", "feature_not_enabled", "not_allowed":
+            return .unsupported("Slack Lists need a paid Slack plan, and your workspace has to allow them.")
+        case "ratelimited":
+            return .rateLimited(.slack, retryAfter: nil)
+        default:
+            return .server("Slack returned an error: \(code).")
+        }
+    }
+}

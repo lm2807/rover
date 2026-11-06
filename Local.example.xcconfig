@@ -1,0 +1,3 @@
+// Your own Rover: copy this to Local.xcconfig (gitignored), fill it in, and rerun xcodegen.
+DEVELOPMENT_TEAM = XXXXXXXXXX
+ROVER_BUNDLE_PREFIX = com.yourname
