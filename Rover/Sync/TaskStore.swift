@@ -30,7 +30,9 @@ final class TaskStore {
     /// Items the source changed since the previous sync, until the user looks at them.
     private(set) var changedElsewhere: Set<TaskID> = []
     /// Items just completed in Rover: they stay for a moment to slide out of the list.
-    private(set) var slidingAway: Set<TaskID> = []
+    /// When each one was completed, so its row can slide by the clock.
+    private(set) var slidingSince: [TaskID: Date] = [:]
+    var slidingAway: Set<TaskID> { Set(slidingSince.keys) }
     /// From the system's network monitor only: a source timing out doesn't make Rover "offline".
     var isOnline = true {
         didSet { if isOnline && !oldValue { Task { await retryWaiting() } } }
@@ -160,14 +162,14 @@ final class TaskStore {
     func setCompleted(_ id: TaskID, _ completed: Bool, choice: CompletionChoice? = nil) {
         perform(TaskChange(completed: completed, completionChoice: choice), on: id)
         guard completed else {
-            slidingAway.remove(id)
+            slidingSince[id] = nil
             return
         }
         // The row shows its checkmark, slides out (TaskListView), then the list closes up.
-        slidingAway.insert(id)
+        slidingSince[id] = .now
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.slideMilliseconds))
-            withAnimation(.easeOut(duration: 0.2)) { _ = self?.slidingAway.remove(id) }
+            withAnimation(.easeOut(duration: 0.2)) { self?.slidingSince[id] = nil }
         }
     }
 
@@ -207,7 +209,7 @@ final class TaskStore {
     func discard(_ id: TaskID) {
         guard !inFlight.contains(id) else { return }
         pending[id] = nil
-        slidingAway.remove(id)
+        slidingSince[id] = nil
         save()
     }
 
@@ -302,7 +304,7 @@ final class TaskStore {
         guard let latest = pending[id], latest.change != sent.change,
               latest.change.removingNoOps(against: reference).isEmpty else { return false }
         pending[id] = nil
-        slidingAway.remove(id)
+        slidingSince[id] = nil
         save()
         return true
     }
@@ -311,7 +313,7 @@ final class TaskStore {
         guard pending[id] != nil else { return }
         pending[id]?.state = state
         pending[id]?.updatedAt = .now
-        if case .saving = state {} else { slidingAway.remove(id) }
+        if case .saving = state {} else { slidingSince[id] = nil }
         save()
     }
 

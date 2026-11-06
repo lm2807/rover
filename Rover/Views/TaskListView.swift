@@ -8,6 +8,8 @@ struct TaskListView: View {
     @Environment(\.openURL) private var openURL
     @Environment(\.openSettings) private var openSettings
     var expandsSelection: Bool
+    /// A selected task you just completed: it stays expanded while it slides away, without the selection highlight.
+    @State private var leavingExpanded: TaskID?
 
     var body: some View {
         @Bindable var ui = ui
@@ -16,8 +18,8 @@ struct TaskListView: View {
             ForEach(sections) { section in
                 Section {
                     ForEach(section.tasks) { task in
-                        TaskRow(task: task, expanded: expandsSelection && ui.selection == task.id)
-                            .modifier(SlideAway(active: store.slidingAway.contains(task.id) && task.item.isCompleted))
+                        TaskRow(task: task, expanded: expandsSelection && (ui.selection == task.id || leavingExpanded == task.id))
+                            .modifier(SlideAway(since: task.item.isCompleted ? store.slidingSince[task.id] : nil))
                             .tag(task.id)
                             .contextMenu { menu(for: task) }
                             .listRowSeparator(.visible)
@@ -52,6 +54,14 @@ struct TaskListView: View {
         }
         .onChange(of: ui.selection) { _, id in
             if let id { store.markSeen(id) }
+        }
+        .onChange(of: store.slidingAway) { old, new in
+            // Completing the selected task: drop the highlight so it doesn't linger as an empty box.
+            if let id = ui.selection, new.contains(id), !old.contains(id) {
+                leavingExpanded = id
+                ui.selection = nil
+            }
+            if let id = leavingExpanded, !new.contains(id) { leavingExpanded = nil }
         }
     }
 
@@ -112,18 +122,26 @@ struct TaskListView: View {
     }
 }
 
-/// A just-completed row: a beat to show the checkmark, then it slides off to the right.
+/// A just-completed row: a beat to show the checkmark, then it slides off to
+/// the right. Timed from when you completed it rather than animated, because
+/// the list rebuilds a row whose height changes, which would cut an animation short.
 private struct SlideAway: ViewModifier {
-    var active: Bool
+    var since: Date?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        let slide = active && !reduceMotion
-        content
-            .visualEffect { content, proxy in
-                content.offset(x: slide ? proxy.size.width : 0)
-            }
-            .opacity(active ? 0 : 1)
-            .animation(active ? .easeIn(duration: 0.3).delay(0.15) : nil, value: active)
+        TimelineView(.animation(minimumInterval: nil, paused: since == nil)) { context in
+            let progress = since.map { Self.progress(context.date.timeIntervalSince($0)) } ?? 0
+            let slide = reduceMotion ? 0 : progress
+            content
+                .visualEffect { content, proxy in content.offset(x: proxy.size.width * slide) }
+                .opacity(1 - progress)
+        }
+    }
+
+    /// 0 → 1 over 0.3 s after a 0.12 s pause, easing in.
+    static func progress(_ elapsed: TimeInterval) -> CGFloat {
+        let t = min(max((elapsed - 0.12) / 0.3, 0), 1)
+        return t * t
     }
 }
