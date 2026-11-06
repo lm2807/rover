@@ -12,7 +12,7 @@ struct SourceBadge: View {
             Image(systemName: source.symbol)
         }
         .labelStyle(BadgeLabelStyle())
-        .font(.caption2.weight(.semibold))
+        .scaledFont(.caption2, weight: .semibold)
         .foregroundStyle(Theme.color(for: source))
         .padding(.horizontal, 5)
         .padding(.vertical, 1.5)
@@ -65,6 +65,7 @@ struct DueLabel: View {
 /// The round complete/reopen button.
 struct CompletionButton: View {
     @Environment(TaskStore.self) private var store
+    @Environment(\.textScale) private var scale
     let task: DisplayTask
 
     var body: some View {
@@ -77,10 +78,10 @@ struct CompletionButton: View {
             store.setCompleted(task.id, !done)
         } label: {
             Image(systemName: symbol)
-                .font(.system(size: 17, weight: .regular))
+                .scaledFont(size: 17)
                 .foregroundStyle(done && !unconfirmed ? Theme.signal : support.isSupported ? Color.secondary : Color.secondary.opacity(0.4))
                 .contentTransition(.symbolEffect(.replace))
-                .frame(width: 24, height: 24)
+                .frame(width: (24 * scale).rounded(), height: (24 * scale).rounded())
                 .contentShape(.rect)
         }
         .buttonStyle(.plain)
@@ -105,7 +106,7 @@ struct SyncStateView: View {
                     ProgressView().controlSize(.mini)
                     Text("Saving to \(source)…")
                 }
-                .font(.caption)
+                .scaledFont(.caption)
                 .foregroundStyle(.secondary)
                 .accessibilityElement(children: .combine)
             case .waiting(let message):
@@ -138,7 +139,7 @@ struct SyncStateView: View {
             }
         } else if task.changedElsewhere {
             Label("Updated in \(source)", systemImage: "arrow.down.circle")
-                .font(.caption)
+                .scaledFont(.caption)
                 .foregroundStyle(.secondary)
         }
     }
@@ -155,10 +156,9 @@ struct SyncStateView: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 6) { actions() }
-                .controlSize(.small)
-                .buttonStyle(.bordered)
+                .buttonStyle(.scaled)
         }
-        .font(.caption)
+        .scaledFont(.caption)
         .padding(8)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tint.opacity(0.08), in: .rect(cornerRadius: 7))

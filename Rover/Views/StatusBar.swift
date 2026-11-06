@@ -18,7 +18,7 @@ struct StatusBar: View {
                     .help("Changes that haven't been saved to their source yet. Select one to retry or discard it.")
             }
         }
-        .font(.caption)
+        .scaledFont(.caption)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
         .padding(.vertical, 6)
@@ -80,9 +80,9 @@ struct WelcomeView: View {
                 .frame(width: 112, height: 112)
                 .accessibilityHidden(true)
             VStack(spacing: 6) {
-                Text("Rover").font(.largeTitle.weight(.semibold))
+                Text("Rover").scaledFont(.largeTitle, weight: .semibold)
                 Text("Your tasks, wherever they live.")
-                    .font(.title3)
+                    .scaledFont(.title3)
                     .foregroundStyle(.secondary)
             }
             Text("Connect Jira, Slack Lists or Apple Reminders to see their tasks together. Each one stays the source of truth: when you change a task here, Rover saves it there.")

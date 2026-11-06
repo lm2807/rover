@@ -5,17 +5,18 @@ import SwiftUI
 /// show the rest (progressive disclosure); the horizontal layout uses the
 /// detail pane instead.
 struct TaskRow: View {
+    @Environment(\.textScale) private var scale
     let task: DisplayTask
     var expanded = false
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             CompletionButton(task: task)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + 5 }
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + (5 * scale).rounded() }
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.item.title)
-                    .font(.body)
                     .strikethrough(task.isConfirmedDone, color: .secondary)
+                    .scaledFont(.body)
                     .foregroundStyle(task.isConfirmedDone ? .secondary : .primary)
                     .lineLimit(expanded ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true)
@@ -45,22 +46,22 @@ struct MetadataLine: View {
             SourceBadge(source: item.source)
             if let reference = item.reference {
                 Text(reference)
-                    .font(.caption.monospaced())
+                    .scaledFont(.caption, design: .monospaced)
                     .foregroundStyle(.secondary)
             }
             if let container = item.container {
                 Text(container)
-                    .font(.caption)
+                    .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
             }
             if let due = item.due {
                 DueLabel(due: due, isCompleted: item.isCompleted)
-                    .font(.caption)
+                    .scaledFont(.caption)
             }
             if item.messageURL != nil {
                 Image(systemName: "text.bubble")
-                    .font(.caption)
+                    .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                     .help("Linked to a Slack message")
                     .accessibilityLabel("Linked to a Slack message")

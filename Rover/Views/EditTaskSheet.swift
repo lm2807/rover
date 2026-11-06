@@ -22,12 +22,12 @@ struct EditTaskSheet: View {
             HStack(spacing: 8) {
                 SourceBadge(source: source)
                 Text("Edit \(source == .jira ? "Issue" : source == .slack ? "List Item" : "Reminder")")
-                    .font(.headline)
+                    .scaledFont(.headline)
                 Spacer()
                 if capabilities == nil { ProgressView().controlSize(.small) }
             }
             Label(saveTarget(task?.item), systemImage: "arrow.up.circle")
-                .font(.callout)
+                .scaledFont(.callout)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
@@ -58,7 +58,7 @@ struct EditTaskSheet: View {
 
             if let checkError {
                 Label(checkError, systemImage: "exclamationmark.triangle")
-                    .font(.caption)
+                    .scaledFont(.caption)
                     .foregroundStyle(Theme.warning)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -73,7 +73,7 @@ struct EditTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 380)
+        .scaledFrame(width: 380)
         .task { await load(task) }
     }
 
@@ -86,7 +86,7 @@ struct EditTaskSheet: View {
     @ViewBuilder
     private func reason(_ support: Support) -> some View {
         if let reason = support.reason {
-            Text(reason).font(.caption).foregroundStyle(.secondary)
+            Text(reason).scaledFont(.caption).foregroundStyle(.secondary)
         }
     }
 

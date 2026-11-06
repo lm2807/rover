@@ -6,6 +6,8 @@ Rover is a personal task list for macOS that gathers actionable items from **Jir
 
 The main window is a narrow portrait panel. Widen it past 720 pt (or choose View › Horizontal Layout, ⌥⌘2) for a sidebar + list + detail layout with the same tasks and actions. Window › Keep on Top (⌥⌘T) floats it above other windows. In the horizontal layout, the toolbar's sidebar button (or View › Hide Sidebar, ⌃⌘S) hides the sidebar; its view and source choices then move into the list header.
 
+**Text size:** View › Bigger Text (⌘=), Smaller Text (⌘−), Default Text Size (⌘0), or the slider in Settings › General: 85%–175%, default 115%. macOS doesn't apply Dynamic Type to apps, so every font goes through `scaledFont` (`Rover/Theme/TextScale.swift`); the sidebar and detail pane widen with it, and the horizontal layout needs a correspondingly wider window.
+
 ## Decisions (2026-11-05)
 
 | Question from the spec | Decision |

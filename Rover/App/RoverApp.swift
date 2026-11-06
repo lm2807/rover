@@ -11,6 +11,7 @@ struct RoverApp: App {
                 .environment(app)
                 .environment(app.store)
                 .environment(app.ui)
+                .textScaleRoot(app.ui.textScale)
                 .background(WindowAccessor(controller: app.window))
                 .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                     app.becameActive()
@@ -28,6 +29,7 @@ struct RoverApp: App {
             SettingsView()
                 .environment(app)
                 .environment(app.store)
+                .textScaleRoot(app.ui.textScale)
         }
     }
 }

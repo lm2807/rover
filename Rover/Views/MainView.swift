@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// The window's content. Narrow windows get the portrait panel; at
-/// `WindowController.horizontalWidth` and wider, a sidebar + list + detail
+/// `WindowController.horizontalWidth(scale:)` and wider, a sidebar + list + detail
 /// layout with the same tasks and actions.
 struct MainView: View {
     @Environment(AppModel.self) private var app
@@ -12,7 +12,7 @@ struct MainView: View {
     var body: some View {
         @Bindable var ui = ui
         GeometryReader { geometry in
-            let wide = geometry.size.width >= WindowController.horizontalWidth
+            let wide = geometry.size.width >= WindowController.horizontalWidth(scale: ui.textScale)
             Group {
                 if !hasContent {
                     WelcomeView()
@@ -56,7 +56,7 @@ struct MainView: View {
         .overlay(alignment: .bottom) {
             if let toast = ui.toast {
                 Label(toast, systemImage: "checkmark.circle.fill")
-                    .font(.callout.weight(.medium))
+                    .scaledFont(.callout, weight: .medium)
                     .padding(.horizontal, 14)
                     .padding(.vertical, 8)
                     .background(.regularMaterial, in: .capsule)
@@ -104,16 +104,36 @@ struct PortraitLayout: View {
 /// All / Today / Upcoming / Done as a segmented control.
 struct ViewPicker: View {
     @Environment(UIState.self) private var ui
+    @Environment(\.textScale) private var scale
 
     var body: some View {
         @Bindable var ui = ui
-        Picker("View", selection: $ui.view) {
+        // A segmented control drawn here: the system one keeps a fixed font size.
+        HStack(spacing: 2) {
             ForEach(TaskView.allCases) { view in
-                Text(view == .completed ? "Done" : view.title).tag(view)
+                let selected = ui.view == view
+                Button {
+                    ui.view = view
+                } label: {
+                    Text(view == .completed ? "Done" : view.title)
+                        .fontWeight(selected ? .semibold : .regular)
+                        .lineLimit(1)
+                        .padding(.vertical, (4 * scale).rounded())
+                        .padding(.horizontal, (8 * scale).rounded())
+                        .frame(maxWidth: .infinity)
+                        .background(selected ? Theme.panel : .clear, in: .rect(cornerRadius: (6 * scale).rounded()))
+                        .shadow(color: .black.opacity(selected ? 0.15 : 0), radius: 1, y: 0.5)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(selected ? .primary : .secondary)
+                .accessibilityAddTraits(selected ? .isSelected : [])
             }
         }
-        .pickerStyle(.segmented)
-        .labelsHidden()
+        .padding(2)
+        .background(Color.primary.opacity(0.07), in: .rect(cornerRadius: (8 * scale).rounded()))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("View")
     }
 }
 
@@ -180,7 +200,7 @@ struct HorizontalLayout: View {
         HStack(spacing: 0) {
             if ui.showsSidebar {
                 Sidebar()
-                    .frame(width: 210)
+                    .scaledFrame(width: 210)
                     .transition(.move(edge: .leading))
                 Divider()
             }
@@ -188,7 +208,7 @@ struct HorizontalLayout: View {
                 HStack {
                     if ui.showsSidebar {
                         Text(ui.source.map { "\(ui.view.title) · \($0.fullName)" } ?? ui.view.title)
-                            .font(.headline)
+                            .scaledFont(.headline)
                     } else {
                         // Without the sidebar, its view and source choices move here.
                         ViewPicker().fixedSize()
@@ -204,7 +224,7 @@ struct HorizontalLayout: View {
                 Divider()
                 StatusBar()
             }
-            .frame(minWidth: 320)
+            .frame(minWidth: 280)
             Divider()
             Group {
                 if let id = ui.selection, let task = store.task(id) {
@@ -219,7 +239,7 @@ struct HorizontalLayout: View {
                                            description: Text("Select a task to see its details."))
                 }
             }
-            .frame(width: 320)
+            .scaledFrame(width: 320)
             .background(Theme.panel.opacity(0.5))
         }
     }

@@ -59,6 +59,16 @@ struct RoverCommands: Commands {
             Button("Find") { ui.focusSearch = true }
                 .keyboardShortcut("f")
             Divider()
+            Button("Bigger Text") { ui.textSizeIndex += 1 }
+                .keyboardShortcut("=")
+                .disabled(ui.textSizeIndex >= TextScale.steps.count - 1)
+            Button("Smaller Text") { ui.textSizeIndex -= 1 }
+                .keyboardShortcut("-")
+                .disabled(ui.textSizeIndex <= 0)
+            Button("Default Text Size") { ui.textSizeIndex = TextScale.defaultIndex }
+                .keyboardShortcut("0")
+                .disabled(ui.textSizeIndex == TextScale.defaultIndex)
+            Divider()
             Button(ui.showsSidebar ? "Hide Sidebar" : "Show Sidebar") { ui.showsSidebar.toggle() }
                 .keyboardShortcut("s", modifiers: [.command, .control])
                 .disabled(!ui.isWide)

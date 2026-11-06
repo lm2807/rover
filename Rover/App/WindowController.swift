@@ -16,8 +16,13 @@ final class WindowController {
         }
     }
 
-    /// Below this width the list is the portrait panel; at or above it, the horizontal layout.
-    static let horizontalWidth: CGFloat = 720
+    /// Below this width the list is the portrait panel; at or above it, the
+    /// horizontal layout. Larger text needs a wider window for three columns.
+    /// Sidebar (210) + list (at least 280) + detail (320), as they grow with text (see `scaledFrame`).
+    static func horizontalWidth(scale: CGFloat) -> CGFloat { (820 * TextScale.widthFactor(scale)).rounded() }
+    /// The user's text scale (set by AppModel).
+    @ObservationIgnored var textScale: () -> CGFloat = { 1 }
+    var horizontalWidth: CGFloat { Self.horizontalWidth(scale: textScale()) }
     static let portraitSize = CGSize(width: 380, height: 860)
     static let horizontalSize = CGSize(width: 1120, height: 720)
 
@@ -37,7 +42,7 @@ final class WindowController {
         window?.collectionBehavior = keepOnTop ? [.fullScreenAuxiliary, .moveToActiveSpace] : []
     }
 
-    var isHorizontal: Bool { (window?.frame.width ?? 0) >= Self.horizontalWidth }
+    var isHorizontal: Bool { (window?.frame.width ?? 0) >= horizontalWidth }
 
     /// Reshapes the window, remembering the size it had in the other shape.
     func switchTo(horizontal: Bool) {
@@ -47,7 +52,7 @@ final class WindowController {
         defaults.set(NSStringFromSize(current), forKey: isHorizontal ? "size.horizontal" : "size.portrait")
         let key = horizontal ? "size.horizontal" : "size.portrait"
         var size = defaults.string(forKey: key).map(NSSizeFromString) ?? (horizontal ? Self.horizontalSize : Self.portraitSize)
-        if horizontal { size.width = max(size.width, Self.horizontalWidth) } else { size.width = min(size.width, Self.horizontalWidth - 1) }
+        if horizontal { size.width = max(size.width, horizontalWidth) } else { size.width = min(size.width, horizontalWidth - 1) }
         var frame = window.frame
         frame.origin.y += frame.height - size.height
         frame.size = size

@@ -10,7 +10,7 @@ struct SettingsView: View {
             Tab("Reminders", systemImage: SourceKind.reminders.symbol) { RemindersSettings() }
             Tab("General", systemImage: "gearshape") { GeneralSettings() }
         }
-        .frame(width: 520)
+        .scaledFrame(width: 520)
         .frame(minHeight: 460)
     }
 }
@@ -89,7 +89,7 @@ struct JiraSettings: View {
                         TextField("Email", text: $email, prompt: Text("you@yourcompany.com"))
                         SecureField("API token", text: $token)
                         if let message {
-                            Text(message).font(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
+                            Text(message).scaledFont(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
                         }
                         HStack {
                             Button("Create an API Token…") {
@@ -105,7 +105,7 @@ struct JiraSettings: View {
                         Text(jira.connection.isConnected ? "Reconnect" : "Connect Jira Cloud")
                     } footer: {
                         Text("Use an API token without scopes (Create API token, not Create API token with scopes). Rover checks it with Jira, then keeps it in your Keychain on this Mac. Rover can do what your Jira account can do, and nothing more.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 } else {
                     Section {
@@ -116,10 +116,10 @@ struct JiraSettings: View {
                 if jira.connection.isConnected {
                     Section {
                         TextField("Issues", text: $filter, prompt: Text(JiraConnector.defaultFilter), axis: .vertical)
-                            .font(.body.monospaced())
+                            .scaledFont(.body, design: .monospaced)
                             .lineLimit(1...4)
                         if let filterMessage {
-                            Text(filterMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text(filterMessage).scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                         HStack {
                             Button("Use Default") { filter = JiraConnector.defaultFilter }
@@ -131,7 +131,7 @@ struct JiraSettings: View {
                         Text("Which issues")
                     } footer: {
                         Text("A JQL filter. Rover shows matching issues that are open, plus ones done in the last two weeks. New issues are assigned to you when Jira allows it, so they match the default filter.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -196,7 +196,7 @@ struct SlackSettings: View {
 
                 Section {
                     Text("Rover shows items from the Slack Lists you add here. Completing or editing one changes it in the List in Slack. Slack messages aren't tasks on their own: to track one, create a List item from it in New Task, and the item links back to the message.")
-                        .font(.callout)
+                        .scaledFont(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     Text("How Slack works in Rover")
@@ -217,11 +217,11 @@ struct SlackSettings: View {
                             Text("2. Choose From a manifest, paste it, then Install to Workspace.")
                             Text("3. Copy the User OAuth Token from OAuth & Permissions and paste it here.")
                         }
-                        .font(.callout)
+                        .scaledFont(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                         SecureField("User OAuth Token", text: $token, prompt: Text("xoxp-…"))
                         if let message {
-                            Text(message).font(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
+                            Text(message).scaledFont(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
                         }
                         HStack {
                             Spacer()
@@ -234,7 +234,7 @@ struct SlackSettings: View {
                         Text("Connect Slack")
                     } footer: {
                         Text("Lists need a paid Slack plan. The token stays in your Keychain on this Mac.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -249,7 +249,7 @@ struct SlackSettings: View {
                                     Text(list.title)
                                     if let error = slack.listErrors[list.id] {
                                         Label(error, systemImage: "exclamationmark.triangle")
-                                            .font(.caption).foregroundStyle(Theme.warning)
+                                            .scaledFont(.caption).foregroundStyle(Theme.warning)
                                             .fixedSize(horizontal: false, vertical: true)
                                     }
                                 }
@@ -268,13 +268,13 @@ struct SlackSettings: View {
                                 .disabled(busy || listLink.isEmpty)
                         }
                         if let listMessage {
-                            Text(listMessage).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text(listMessage).scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         }
                     } header: {
                         Text("Lists")
                     } footer: {
                         Text("In Slack, open a List and choose Copy link. Slack has no way for apps to list your Lists, so add each one here. To-do Lists work best: their Completed and Due date columns map to Rover's.")
-                            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                 }
             }
@@ -348,10 +348,10 @@ struct RemindersSettings: View {
                 if !reminders.connection.isConnected {
                     Section {
                         Text("Rover asks macOS for access to your reminders, so it can show them and save your changes back to Reminders. macOS only offers full access for reminders; you can turn it off at any time in System Settings.")
-                            .font(.callout)
+                            .scaledFont(.callout)
                             .fixedSize(horizontal: false, vertical: true)
                         if let message {
-                            Text(message).font(.caption).foregroundStyle(Theme.overdue)
+                            Text(message).scaledFont(.caption).foregroundStyle(Theme.overdue)
                         }
                         HStack {
                             Spacer()
@@ -376,7 +376,7 @@ struct RemindersSettings: View {
                             })) {
                                 HStack {
                                     Text(list.title)
-                                    if !list.isWritable { Text("Read-only").font(.caption).foregroundStyle(.secondary) }
+                                    if !list.isWritable { Text("Read-only").scaledFont(.caption).foregroundStyle(.secondary) }
                                 }
                             }
                         }
@@ -384,7 +384,7 @@ struct RemindersSettings: View {
                         Text("Lists to show")
                     } footer: {
                         Text("Reminders changes show up in Rover right away.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -423,16 +423,34 @@ struct GeneralSettings: View {
                     Text("Only when I refresh").tag(0)
                 }
                 Text("Jira and Slack don't notify Rover of changes, so Rover checks them on this schedule while it's open, and when you press ⌘R. Reminders updates right away.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            Section("Text size") {
+                @Bindable var ui = app.ui
+                HStack(spacing: 10) {
+                    Image(systemName: "textformat.size.smaller").accessibilityHidden(true)
+                    Slider(value: Binding(get: { Double(ui.textSizeIndex) }, set: { ui.textSizeIndex = Int($0.rounded()) }),
+                           in: 0...Double(TextScale.steps.count - 1), step: 1) {
+                        Text("Text size")
+                    }
+                    .labelsHidden()
+                    Image(systemName: "textformat.size.larger").accessibilityHidden(true)
+                    Text(TextScale.label(ui.textSizeIndex))
+                        .monospacedDigit()
+                        .frame(minWidth: 44, alignment: .trailing)
+                }
+                .accessibilityValue(TextScale.label(ui.textSizeIndex))
+                Text("Also in View › Bigger Text (⌘=) and Smaller Text (⌘−). ⌘0 goes back to the default.")
+                    .scaledFont(.caption).foregroundStyle(.secondary)
             }
             Section("Window") {
                 Toggle("Keep Rover on top of other windows", isOn: $window.keepOnTop)
                 Text("Narrow windows show the portrait panel; widen the window (or choose View › Horizontal Layout) for the sidebar and detail layout. Rover remembers each size.")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Your data") {
                 Text("Rover keeps a copy of your tasks on this Mac so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Tokens are in your Keychain. Nothing is sent anywhere except to Jira and Slack themselves.")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)

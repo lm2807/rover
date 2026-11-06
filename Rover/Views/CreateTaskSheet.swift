@@ -31,7 +31,7 @@ struct CreateTaskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("New Task").font(.headline)
+            Text("New Task").scaledFont(.headline)
 
             Picker("Create in", selection: $source) {
                 ForEach(usableSources) { source in
@@ -65,7 +65,7 @@ struct CreateTaskSheet: View {
                         }
                     } else if form != nil {
                         Text("\(target?.name ?? "This") doesn't take a due date.")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                 }
                 if source == .slack {
@@ -73,13 +73,13 @@ struct CreateTaskSheet: View {
                         TextField("Slack message link (optional)", text: $messageLink)
                             .onSubmit { Task { await useMessage() } }
                         if let messageStatus {
-                            Text(messageStatus).font(.caption).foregroundStyle(.secondary)
+                            Text(messageStatus).scaledFont(.caption).foregroundStyle(.secondary)
                         }
                     } footer: {
                         Text(form?.supportsMessageLink == false
                              ? "This List has no Message or Link column, so Rover can't link the item to a message."
                              : "In Slack, choose Copy link on a message. The new List item links back to it; the message itself doesn't change.")
-                            .font(.caption)
+                            .scaledFont(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -90,18 +90,18 @@ struct CreateTaskSheet: View {
             if let form {
                 ForEach(form.blockers, id: \.self) { blocker in
                     Label(blocker, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(Theme.warning)
+                        .scaledFont(.caption).foregroundStyle(Theme.warning)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let note = form.note {
                     Label(note, systemImage: "info.circle")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .scaledFont(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             if let error {
                 Label(error, systemImage: "xmark.octagon")
-                    .font(.callout)
+                    .scaledFont(.callout)
                     .foregroundStyle(Theme.overdue)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.isStaticText)
@@ -110,7 +110,7 @@ struct CreateTaskSheet: View {
             HStack {
                 if let source, let target {
                     Text("Creates in \(source.name) · \(target.name)")
-                        .font(.caption)
+                        .scaledFont(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)
                 }
@@ -127,7 +127,7 @@ struct CreateTaskSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .scaledFrame(width: 420)
         .frame(minHeight: 440)
         .task {
             source = preset.flatMap { usableSources.contains($0) ? $0 : nil }

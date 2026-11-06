@@ -16,6 +16,19 @@ final class UIState {
     var focusSearch = false
     /// The window is wide enough for the horizontal layout (set by MainView).
     var isWide = false
+    /// Index into `TextScale.steps`; remembered between launches.
+    var textSizeIndex: Int = {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "textSize") == nil ? TextScale.defaultIndex : defaults.integer(forKey: "textSize")
+        return min(max(saved, 0), TextScale.steps.count - 1)
+    }() {
+        didSet {
+            textSizeIndex = min(max(textSizeIndex, 0), TextScale.steps.count - 1)
+            UserDefaults.standard.set(textSizeIndex, forKey: "textSize")
+        }
+    }
+    var textScale: CGFloat { TextScale.steps[textSizeIndex] }
+
     /// The horizontal layout's sidebar; remembered between launches.
     var showsSidebar = UserDefaults.standard.object(forKey: "showsSidebar") == nil || UserDefaults.standard.bool(forKey: "showsSidebar") {
         didSet { UserDefaults.standard.set(showsSidebar, forKey: "showsSidebar") }
@@ -87,6 +100,7 @@ final class AppModel {
             store = TaskStore(connectors: [jira, slack, reminders], persistence: Persistence(url: Persistence.defaultURL))
         }
         reminders?.onChange = { [weak self] in self?.remindersChanged() }
+        window.textScale = { [ui] in ui.textScale }
         if let view = LaunchOptions.view { ui.view = view }
 
         pathMonitor.pathUpdateHandler = { [weak self] path in

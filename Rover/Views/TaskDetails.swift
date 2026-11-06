@@ -16,8 +16,8 @@ struct TaskDetails: View {
             if !compact {
                 SourceBadge(source: source)
                 Text(item.title)
-                    .font(.title3.weight(.semibold))
                     .strikethrough(task.isConfirmedDone, color: .secondary)
+                    .scaledFont(.title3, weight: .semibold)
                     .textSelection(.enabled)
                     .fixedSize(horizontal: false, vertical: true)
                 if task.write != nil || task.changedElsewhere { SyncStateView(task: task) }
@@ -32,11 +32,11 @@ struct TaskDetails: View {
                     row("Changed", "\(updated.formatted(.relative(presentation: .named))) in \(source.name)")
                 }
             }
-            .font(compact ? .caption : .callout)
+            .scaledFont(compact ? .caption : .callout)
 
             if source == .slack {
                 Text("A Slack List item. Changes are saved to the List in Slack.")
-                    .font(.caption)
+                    .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -80,12 +80,12 @@ struct TaskDetails: View {
                     .help("Open the Slack message this item links to")
             }
         }
-        .controlSize(compact ? .small : .regular)
-        .buttonStyle(.bordered)
+        .scaledFont(compact ? .callout : .body)
+        .buttonStyle(.scaled)
 
         if let reason = complete.reason {
             Label(reason, systemImage: "info.circle")
-                .font(.caption)
+                .scaledFont(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

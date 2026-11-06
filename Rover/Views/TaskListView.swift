@@ -26,7 +26,7 @@ struct TaskListView: View {
                         Spacer()
                         Text("\(section.tasks.count)").monospacedDigit()
                     }
-                    .font(.caption.weight(.semibold))
+                    .scaledFont(.caption, weight: .semibold)
                     .foregroundStyle(section.id == "overdue" ? Theme.overdue : .secondary)
                     .accessibilityElement(children: .combine)
                 }
