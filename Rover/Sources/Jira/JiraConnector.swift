@@ -93,7 +93,7 @@ final class JiraConnector: SourceConnector {
 
     // MARK: - Reading
 
-    nonisolated static let fields = ["summary", "status", "duedate", "project", "issuetype", "updated", "statuscategorychangedate"]
+    nonisolated static let fields = ["summary", "status", "duedate", "project", "issuetype", "updated", "statuscategorychangedate", "description"]
 
     /// The user's filter, limited to open issues plus ones finished in the last two weeks.
     nonisolated static func query(for filter: String) -> String {
@@ -145,6 +145,7 @@ final class JiraConnector: SourceConnector {
             containerID: project?.string("id"),
             reference: key,
             status: status?.string("name"),
+            notes: JiraADF.markdown(fields["description"]),
             openURL: URL(string: "https://\(site)/browse/\(key)"),
             sourceUpdatedAt: fields.string("updated").flatMap(parseDate),
             capabilities: Capabilities(dueTime: false)

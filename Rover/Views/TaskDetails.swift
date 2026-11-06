@@ -9,12 +9,14 @@ struct TaskDetails: View {
     let task: DisplayTask
     var compact = false
 
+    @Environment(\.textScale) private var scale
+    @State private var width: CGFloat = 0
+
     var body: some View {
         let item = task.item
-        let source = task.id.source
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             if !compact {
-                SourceBadge(source: source)
+                SourceBadge(source: task.id.source)
                 Text(item.title)
                     .strikethrough(task.isConfirmedDone, color: .secondary)
                     .scaledFont(.title3, weight: .semibold)
@@ -23,6 +25,32 @@ struct TaskDetails: View {
                 if task.write != nil || task.changedElsewhere { SyncStateView(task: task) }
             }
 
+            if compact, let notes = item.notes, width >= 560 * scale {
+                // The expanded row is wide: the description fills the space beside the details.
+                HStack(alignment: .top, spacing: (24 * scale).rounded()) {
+                    summary(item)
+                        .frame(width: min(300 * scale, width * 0.5), alignment: .leading)
+                    NotesView(source: task.id.source, markdown: notes, compact: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+            } else {
+                summary(item)
+                if let notes = item.notes {
+                    if !compact { Divider() }
+                    NotesView(source: task.id.source, markdown: notes, compact: compact)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+        .onAppear { store.markSeen(task.id) }
+    }
+
+    /// Status, place, due date and the actions.
+    @ViewBuilder
+    private func summary(_ item: TaskItem) -> some View {
+        let source = task.id.source
+        VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 5) {
                 if let reference = item.reference { row("Issue", reference) }
                 if let status = item.status { row("Status", status) }
@@ -43,7 +71,6 @@ struct TaskDetails: View {
 
             actions(item)
         }
-        .onAppear { store.markSeen(task.id) }
     }
 
     private func row(_ label: String, _ value: String) -> some View {
@@ -89,5 +116,46 @@ struct TaskDetails: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
+    }
+}
+
+/// A Jira description or a reminder's notes. Read-only: edit them in the source.
+struct NotesView: View {
+    let source: SourceKind
+    let markdown: String
+    var compact: Bool
+    @State private var showsAll = false
+
+    private var isLong: Bool {
+        markdown.count > 600 || markdown.reduce(0) { $1 == "\n" ? $0 + 1 : $0 } > 9
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(source == .jira ? "Description" : "Notes")
+                .scaledFont(.caption, weight: .semibold)
+                .foregroundStyle(.secondary)
+            Text(Self.attributed(markdown))
+                .scaledFont(compact ? .callout : .body)
+                .tint(.primary)
+                .lineLimit(compact && !showsAll ? 10 : nil)
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+            if compact && isLong {
+                Button(showsAll ? "Show Less" : "Show More") { showsAll.toggle() }
+                    .buttonStyle(.plain)
+                    .underline()
+                    .scaledFont(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    nonisolated static func attributed(_ markdown: String) -> AttributedString {
+        var text = (try? AttributedString(markdown: markdown, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
+            ?? AttributedString(markdown)
+        let links = text.runs.filter { $0.link != nil }.map(\.range)
+        for range in links { text[range].underlineStyle = .single }
+        return text
     }
 }

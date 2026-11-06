@@ -15,6 +15,8 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
     var reference: String?
     /// The source's own status name when it has one beyond done/not done (Jira).
     var status: String?
+    /// The Jira description or the reminder's notes, as inline Markdown (read-only in Rover).
+    var notes: String?
     /// Where "Open in …" goes: a web page, or an app URL (Reminders).
     var openURL: URL?
     /// The Slack message a List item links back to, when it has one.
@@ -27,7 +29,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
 
     init(
         id: TaskID, title: String, isCompleted: Bool = false, completedAt: Date? = nil, due: Due? = nil,
-        container: String? = nil, containerID: String? = nil, reference: String? = nil, status: String? = nil,
+        container: String? = nil, containerID: String? = nil, reference: String? = nil, status: String? = nil, notes: String? = nil,
         openURL: URL? = nil, messageURL: URL? = nil, sourceUpdatedAt: Date? = nil, capabilities: Capabilities = .all
     ) {
         self.id = id
@@ -39,6 +41,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
         self.containerID = containerID
         self.reference = reference
         self.status = status
+        self.notes = notes
         self.openURL = openURL
         self.messageURL = messageURL
         self.sourceUpdatedAt = sourceUpdatedAt

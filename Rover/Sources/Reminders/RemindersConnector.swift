@@ -136,6 +136,7 @@ final class RemindersConnector: SourceConnector {
             due: due(from: reminder.dueDateComponents),
             container: reminder.calendar?.title,
             containerID: reminder.calendar?.calendarIdentifier,
+            notes: reminder.notes.map(Markdown.escape).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
             openURL: URL(string: "x-apple-reminderkit://REMCDReminder/\(reminder.calendarItemIdentifier)"),
             sourceUpdatedAt: reminder.lastModifiedDate,
             capabilities: Capabilities(complete: writable ? .yes : readOnly, editTitle: writable ? .yes : readOnly,

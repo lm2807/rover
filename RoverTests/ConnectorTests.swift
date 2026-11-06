@@ -25,6 +25,35 @@ struct JiraTests {
         #expect(item.sourceUpdatedAt == Date(timeIntervalSince1970: 1_793_902_830.123))
     }
 
+    @Test func descriptionBecomesMarkdown() throws {
+        let doc: [String: Any] = ["type": "doc", "version": 1, "content": [
+            ["type": "paragraph", "content": [
+                ["type": "text", "text": "Renew "],
+                ["type": "text", "text": "both ", "marks": [["type": "strong"]]],
+                ["type": "text", "text": "certs_now", "marks": [["type": "code"]]],
+                ["type": "text", "text": " * see "],
+                ["type": "text", "text": "runbook", "marks": [["type": "link", "attrs": ["href": "https://x.test/a b"]]]],
+                ["type": "hardBreak"],
+                ["type": "mention", "attrs": ["id": "1", "text": "@Dan"]],
+            ]],
+            ["type": "bulletList", "content": [
+                ["type": "listItem", "content": [
+                    ["type": "paragraph", "content": [["type": "text", "text": "One"]]],
+                    ["type": "orderedList", "content": [
+                        ["type": "listItem", "content": [["type": "paragraph", "content": [["type": "text", "text": "Sub"]]]]],
+                    ]],
+                ]],
+            ]],
+            ["type": "mediaSingle", "content": [["type": "media", "attrs": [:]]]],
+        ]]
+        let markdown = try #require(JiraADF.markdown(doc))
+        #expect(markdown == "Renew **both** `certs_now` \\* see [runbook](https://x.test/a%20b)\n\\@Dan\n\n• One\n    1. Sub\n\n*(attachment)*".replacingOccurrences(of: "\\@", with: "@"))
+        let text = String(NotesView.attributed(markdown).characters)
+        #expect(text.contains("Renew both certs_now * see runbook"))
+        #expect(JiraADF.markdown(NSNull()) == nil)
+        #expect(JiraADF.markdown(["type": "doc", "content": [["type": "paragraph"]]]) == nil)
+    }
+
     @Test func doneCategoryMeansCompleted() throws {
         let issue: [String: Any] = ["id": "1", "key": "A-1", "fields": [
             "summary": "x", "status": ["name": "Closed", "statusCategory": ["key": "done"]],

@@ -98,9 +98,9 @@ enum SampleData {
             return Due(day: day, time: Calendar.current.date(from: components))
         }
         let ago = { (hours: Double) in Date.now.addingTimeInterval(-hours * 3600) }
-        func jira(_ id: Int, _ key: String, _ title: String, _ project: String, _ status: String, due: Due? = nil, done: Bool = false, updated: Double) -> TaskItem {
+        func jira(_ id: Int, _ key: String, _ title: String, _ project: String, _ status: String, due: Due? = nil, done: Bool = false, notes: String? = nil, updated: Double) -> TaskItem {
             TaskItem(id: TaskID(source: .jira, itemID: "\(id)"), title: title, isCompleted: done, completedAt: done ? ago(30) : nil,
-                     due: due, container: project, reference: key, status: status,
+                     due: due, container: project, reference: key, status: status, notes: notes,
                      openURL: URL(string: "https://example.atlassian.net/browse/\(key)"), sourceUpdatedAt: ago(updated),
                      capabilities: Capabilities(dueTime: false))
         }
@@ -110,13 +110,22 @@ enum SampleData {
                      messageURL: message ? URL(string: "https://example.slack.com/archives/C0SAMPLE/p1762300000000100") : nil,
                      sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: false))
         }
-        func reminder(_ id: Int, _ title: String, _ list: String, due: Due? = nil, done: Bool = false, updated: Double) -> TaskItem {
+        func reminder(_ id: Int, _ title: String, _ list: String, due: Due? = nil, done: Bool = false, notes: String? = nil, updated: Double) -> TaskItem {
             TaskItem(id: TaskID(source: .reminders, itemID: "R\(id)"), title: title, isCompleted: done, completedAt: done ? ago(20) : nil,
-                     due: due, container: list, sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: true))
+                     due: due, container: list, notes: notes, sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: true))
         }
 
         let jiraSource = SampleConnector(kind: .jira, items: [
-            jira(1, "PLAT-412", "Rotate staging TLS certificates before they expire", "Platform", "In Progress", due: due(-1), updated: 3),
+            jira(1, "PLAT-412", "Rotate staging TLS certificates before they expire", "Platform", "In Progress", due: due(-1),
+                 notes: """
+                 The staging certificates for **api** and **auth** expire on Friday. Renew them with the internal CA, not Let's Encrypt.
+
+                 • Generate CSRs for both hosts
+                 • Upload to the load balancer
+                 • Confirm the chain with `openssl s_client`
+
+                 Steps are in the [certificate runbook](https://example.atlassian.net/wiki/runbook).
+                 """, updated: 3),
             jira(2, "IT-1088", "Offboard contractor laptops", "IT", "To Do", due: due(0), updated: 20),
             jira(3, "PLAT-398", "Write the runbook for an identity provider outage", "Platform", "In Review", updated: 50),
             jira(4, "SEC-77", "Review device policy exceptions", "Security", "To Do", due: due(3), updated: 8),
@@ -135,7 +144,7 @@ enum SampleData {
         let remindersSource = SampleConnector(kind: .reminders, items: [
             reminder(1, "Call the dentist", "Personal", due: due(-2), updated: 70),
             reminder(2, "Pick up dry cleaning", "Personal", due: due(0, hour: 17), updated: 6),
-            reminder(3, "Renew passport", "Personal", due: due(20), updated: 100),
+            reminder(3, "Renew passport", "Personal", due: due(20), notes: "Need two photos and the old passport. Form DS-82.", updated: 100),
             reminder(4, "Book flights for December", "Travel", updated: 40),
             reminder(5, "Pay the electricity bill", "Personal", done: true, updated: 20),
         ])
