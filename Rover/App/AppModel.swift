@@ -17,16 +17,20 @@ final class UIState {
     /// The window is wide enough for the horizontal layout (set by MainView).
     var isWide = false
     /// Index into `TextScale.steps`; remembered between launches.
-    var textSizeIndex: Int = {
+    var textSizeIndex: Int {
+        get { storedTextSize }
+        // Clamped here, not in a didSet: in an @Observable class, assigning a
+        // property from its own didSet calls the setter again, forever.
+        set {
+            storedTextSize = min(max(newValue, 0), TextScale.steps.count - 1)
+            UserDefaults.standard.set(storedTextSize, forKey: "textSize")
+        }
+    }
+    private var storedTextSize: Int = {
         let defaults = UserDefaults.standard
         let saved = defaults.object(forKey: "textSize") == nil ? TextScale.defaultIndex : defaults.integer(forKey: "textSize")
         return min(max(saved, 0), TextScale.steps.count - 1)
-    }() {
-        didSet {
-            textSizeIndex = min(max(textSizeIndex, 0), TextScale.steps.count - 1)
-            UserDefaults.standard.set(textSizeIndex, forKey: "textSize")
-        }
-    }
+    }()
     var textScale: CGFloat { TextScale.steps[textSizeIndex] }
 
     /// The horizontal layout's sidebar; remembered between launches.

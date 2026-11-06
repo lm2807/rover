@@ -268,3 +268,22 @@ struct TaskQueryTests {
         #expect(CalendarDay(year: 2026, month: 12, day: 31).adding(days: 1) == CalendarDay(year: 2027, month: 1, day: 1))
     }
 }
+
+@MainActor
+@Suite("Text size")
+struct TextSizeTests {
+    /// View › Bigger Text used to recurse forever (a didSet assigning its own property).
+    @Test func stepsAndClampsWithoutRecursing() {
+        let defaults = UserDefaults.standard
+        let saved = defaults.object(forKey: "textSize")
+        defer { if let saved { defaults.set(saved, forKey: "textSize") } else { defaults.removeObject(forKey: "textSize") } }
+
+        let ui = UIState()
+        ui.textSizeIndex = 0
+        for _ in 0..<(TextScale.steps.count + 2) { ui.textSizeIndex += 1 }
+        #expect(ui.textSizeIndex == TextScale.steps.count - 1)
+        for _ in 0..<(TextScale.steps.count + 2) { ui.textSizeIndex -= 1 }
+        #expect(ui.textSizeIndex == 0)
+        #expect(defaults.integer(forKey: "textSize") == 0)
+    }
+}
