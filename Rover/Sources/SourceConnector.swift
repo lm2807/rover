@@ -32,6 +32,13 @@ protocol SourceConnector: AnyObject {
     /// Changes Rover should make on its own after a fetch (Slack: assign new items to you).
     func automaticChanges() async -> [TaskID: TaskChange]
 
+    /// Statuses the item can move to now (Jira); empty when the source has none.
+    func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String])
+    /// The item's comments, or nil when the source has none (only Jira does).
+    func comments(for item: TaskItem) async throws -> CommentThread?
+    /// Adds a comment. `internal` matters only for service desk requests.
+    func addComment(_ text: String, internal isInternal: Bool, to item: TaskItem) async throws
+
     /// Forgets credentials and settings for this source.
     func disconnect()
 }
@@ -43,6 +50,11 @@ extension SourceConnector {
     func people(matching query: String, for item: TaskItem) async throws -> [Person] { [] }
     func currentPerson() async -> Person? { nil }
     func automaticChanges() async -> [TaskID: TaskChange] { [:] }
+    func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) { ([], []) }
+    func comments(for item: TaskItem) async throws -> CommentThread? { nil }
+    func addComment(_ text: String, internal isInternal: Bool, to item: TaskItem) async throws {
+        throw SourceError.unsupported("\(kind.name) doesn't have comments.")
+    }
 }
 
 nonisolated enum ConnectionState: Equatable, Sendable {

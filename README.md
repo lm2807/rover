@@ -30,6 +30,9 @@ The main window is a narrow portrait panel. Widen it past 720 pt (or choose View
 - **Edit** checks `editmeta` and disables Summary or Due date when the issue's edit screen doesn't have them.
 - **Create** lists projects you can create in, then their issue types, and checks `createmeta`. It refuses (with the field names) when the type needs fields Rover can't fill. It assigns the issue to you when the assignee field is available, so it matches the default filter.
 
+- **Comments** (expanded issues): read with `GET /issue/{id}/comment` (newest 50; internal = `jsdPublic: false` in a `service_desk` project). Adding one: service desk projects use JSM's `POST /servicedeskapi/request/{key}/comment` with `public` true (Reply to Customer) or false (Add Internal Note), which Jira's docs name as the way to set internal; other projects use `POST /issue/{id}/comment` with an ADF body. Comments post immediately, not through the offline queue.
+- **Status** (Edit sheet): every transition `GET /issue/{id}/transitions` offers; one that needs a resolution becomes a choice per resolution, one that needs other fields is listed as not available here.
+
 ### Slack
 **Source-of-truth model.** Slack messages are never tasks on their own. Slack's "Later"/To-dos has no public API (only an undocumented web-client endpoint, which Rover doesn't use). Rover works with **Slack Lists** through the public Lists API (`slackLists.items.*`, Sept 2025):
 
@@ -95,7 +98,7 @@ RoverTests       sync engine, views, Jira/Slack/Reminders mapping
 
 ## Status
 
-Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 53 unit tests.
+Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 57 unit tests.
 
 **Not yet exercised against live accounts**, and worth checking on first connect:
 - Slack shortcut: filling a to-do List's built-in Assignee column with `{"user": [id]}` (Slack documents that shape for people columns, not for `todo_assignee`). If Slack rejects it, Rover adds the item unassigned and says so. Also unconfirmed: the Socket Mode envelope type for message shortcuts (Rover handles any envelope by its payload type).

@@ -17,6 +17,11 @@ struct EditTaskSheet: View {
     @State private var assignee: Person?
     @State private var assigneeTouched = false
     @State private var me: Person?
+    @State private var statusChoices: [StatusChoice] = []
+    @State private var blockedStatuses: [String] = []
+    @State private var statusID: String?
+    @State private var statusMessage: String?
+    @State private var loadingStatuses = false
 
     var body: some View {
         let task = store.task(id)
@@ -36,6 +41,7 @@ struct EditTaskSheet: View {
 
             let caps = capabilities ?? task?.item.capabilities ?? .all
             Form {
+                if source == .jira { statusSection(task?.item) }
                 Section {
                     TextField("Title", text: $title, axis: .vertical)
                         .lineLimit(1...4)
@@ -63,7 +69,7 @@ struct EditTaskSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(minHeight: task?.item.assignees == nil ? 220 : 430)
+            .frame(minHeight: (task?.item.assignees == nil ? 220 : 430) + (source == .jira ? 90 : 0))
 
             if leavesJiraFilter {
                 Label("Your Jira filter shows issues assigned to you, so this one will leave Rover once Jira saves it.",
@@ -92,6 +98,34 @@ struct EditTaskSheet: View {
         .padding(20)
         .scaledFrame(width: 380)
         .task { await load(task) }
+    }
+
+    @ViewBuilder
+    private func statusSection(_ item: TaskItem?) -> some View {
+        Section {
+            Picker("Status", selection: $statusID) {
+                Text(item?.status ?? "Current status").tag(String?.none)
+                if !statusChoices.isEmpty { Divider() }
+                ForEach(statusChoices) { Text($0.label).tag(Optional($0.id)) }
+            }
+            .disabled(statusChoices.isEmpty)
+            if loadingStatuses {
+                Text("Asking Jira where it can go…").scaledFont(.caption).foregroundStyle(.secondary)
+            } else if statusChoices.isEmpty && statusMessage == nil {
+                Text("Jira doesn't offer you any status changes for this issue right now.")
+                    .scaledFont(.caption).foregroundStyle(.secondary)
+            }
+            if !blockedStatuses.isEmpty {
+                Text("Not offered here because Jira needs fields Rover can't fill: \(ListFormatter.localizedString(byJoining: blockedStatuses)). Use Open in Jira for those.")
+                    .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            if let statusMessage {
+                Text(statusMessage).scaledFont(.caption).foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+            }
+        } footer: {
+            Text("The moves your project's workflow allows from \(item?.status ?? "here"), as Jira lists them.")
+                .scaledFont(.caption).foregroundStyle(.secondary)
+        }
     }
 
     private var leavesJiraFilter: Bool {
@@ -124,6 +158,15 @@ struct EditTaskSheet: View {
         }
         if let assignees = task.item.assignees, assignees.count == 1 { assignee = assignees.first }
         if task.item.assignees != nil { me = await store.connector(for: id.source)?.currentPerson() }
+        if id.source == .jira, let connector = store.connector(for: id.source) {
+            loadingStatuses = true
+            do {
+                (statusChoices, blockedStatuses) = try await connector.statusChoices(for: task.base)
+            } catch {
+                statusMessage = "Couldn't ask Jira about statuses. \(SourceError.from(error, source: id.source).localizedDescription)"
+            }
+            loadingStatuses = false
+        }
         do {
             capabilities = try await store.connector(for: id.source)?.editCapabilities(for: task.base) ?? task.item.capabilities
         } catch {
@@ -146,6 +189,7 @@ struct EditTaskSheet: View {
            (assignee.map { [$0.id] } ?? []) != original.map(\.id) {
             change.assignee = assignee.map { .set($0) } ?? .clear
         }
+        if let statusID, let choice = statusChoices.first(where: { $0.id == statusID }) { change.transition = choice }
         if !change.isEmpty { store.perform(change, on: id) }
         dismiss()
     }

@@ -325,3 +325,46 @@ struct AssigneeTests {
         #expect(capabilities.editAssignee == .yes)
     }
 }
+
+@Suite("Jira comments and statuses")
+struct JiraCommentStatusTests {
+    @Test func readsEveryTransitionAsAStatusChoice() {
+        let response: [String: Any] = ["transitions": [
+            ["id": "21", "name": "Start Progress", "to": ["name": "In Progress", "statusCategory": ["key": "indeterminate"]]],
+            ["id": "31", "name": "Done", "to": ["name": "Done", "statusCategory": ["key": "done"]],
+             "fields": ["resolution": ["required": true, "name": "Resolution", "allowedValues": [["id": "1", "name": "Fixed"], ["id": "2", "name": "Won't Do"]]]]],
+            ["id": "41", "name": "Wait", "to": ["name": "Waiting for Customer", "statusCategory": ["key": "indeterminate"]],
+             "fields": ["customfield_1": ["required": true, "name": "Reason"]]],
+        ]]
+        let (choices, blocked) = JiraConnector.statusChoices(response)
+        #expect(choices.map(\.label) == ["Start Progress → In Progress", "Done · Fixed", "Done · Won't Do"])
+        #expect(choices[1].toDone && choices[1].resolutionID == "1")
+        #expect(blocked == ["Waiting for Customer (needs Reason)"])
+    }
+
+    @Test func transitionChangesStatusAndCompletion() {
+        let item = TaskItem(id: TaskID(source: .jira, itemID: "1"), title: "x", status: "To Do")
+        let done = StatusChoice(transitionID: "31", label: "Done", toStatus: "Done", toDone: true)
+        let applied = TaskChange(transition: done).applied(to: item)
+        #expect(applied.status == "Done" && applied.isCompleted)
+        #expect(TaskChange(transition: done).removingNoOps(against: applied).isEmpty)
+        var moved = item
+        moved.status = "In Review"
+        #expect(TaskChange(transition: done).conflictingFields(base: item, remote: moved) == ["status"])
+    }
+
+    @Test func readsInternalNotesOnlyOnServiceDesks() throws {
+        let raw: [String: Any] = ["id": "9", "author": ["displayName": "Sam"], "created": "2026-11-05T10:20:30.123-0800",
+                                  "jsdPublic": false, "body": ["type": "doc", "content": [["type": "paragraph", "content": [["type": "text", "text": "Hi"]]]]]]
+        let desk = try #require(JiraConnector.comment(raw, serviceDesk: true))
+        #expect(desk.isInternal && desk.author == "Sam" && desk.markdown == "Hi")
+        #expect(try #require(JiraConnector.comment(raw, serviceDesk: false)).isInternal == false)
+    }
+
+    @Test func plainTextBecomesADocument() throws {
+        let doc = JiraConnector.document("First line\nsecond line\n\nNew paragraph")
+        #expect(JiraADF.markdown(doc) == "First line\nsecond line\n\nNew paragraph")
+        let paragraphs = doc["content"] as? [[String: Any]]
+        #expect(paragraphs?.count == 2)
+    }
+}

@@ -39,6 +39,8 @@ final class UIState {
     }
     /// A short confirmation after a create ("Created in Jira").
     var toast: String?
+    /// Comments being written, by task: kept outside the row, which the list may rebuild.
+    var commentDrafts: [TaskID: String] = [:]
 
     struct CreateRequest: Identifiable, Hashable {
         let id = UUID()

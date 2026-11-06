@@ -32,14 +32,21 @@ struct TaskDetails: View {
                 HStack(alignment: .top, spacing: (24 * scale).rounded()) {
                     summary(item)
                         .frame(width: min(300 * scale, width * 0.5), alignment: .leading)
-                    NotesView(source: task.id.source, markdown: notes, compact: true)
-                        .frame(maxWidth: .infinity, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 14) {
+                        NotesView(source: task.id.source, markdown: notes, compact: true)
+                        if task.id.source == .jira { CommentsView(task: task, compact: true) }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 summary(item)
                 if let notes {
                     if !compact { Divider() }
                     NotesView(source: task.id.source, markdown: notes, compact: compact)
+                }
+                if task.id.source == .jira {
+                    if !compact { Divider() }
+                    CommentsView(task: task, compact: compact)
                 }
             }
         }

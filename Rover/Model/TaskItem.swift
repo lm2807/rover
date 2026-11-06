@@ -61,6 +61,8 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
     var due: DueChange?
     var completed: Bool?
     var assignee: AssigneeChange?
+    /// Move a Jira issue to another status.
+    var transition: StatusChoice?
     /// How to complete or reopen, when the source offers more than one way (a Jira transition).
     var completionChoice: CompletionChoice?
 
@@ -80,15 +82,16 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
     }
 
     init(title: String? = nil, due: DueChange? = nil, completed: Bool? = nil, assignee: AssigneeChange? = nil,
-         completionChoice: CompletionChoice? = nil) {
+         transition: StatusChoice? = nil, completionChoice: CompletionChoice? = nil) {
         self.title = title
         self.due = due
         self.completed = completed
         self.assignee = assignee
+        self.transition = transition
         self.completionChoice = completionChoice
     }
 
-    var isEmpty: Bool { title == nil && due == nil && completed == nil && assignee == nil }
+    var isEmpty: Bool { title == nil && due == nil && completed == nil && assignee == nil && transition == nil }
 
     /// This change followed by `later`: later values win.
     func merged(with later: TaskChange) -> TaskChange {
@@ -96,6 +99,7 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         if let title = later.title { result.title = title }
         if let due = later.due { result.due = due }
         if let assignee = later.assignee { result.assignee = assignee }
+        if let transition = later.transition { result.transition = transition }
         if let completed = later.completed {
             result.completed = completed
             result.completionChoice = later.completionChoice
@@ -109,6 +113,11 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         if let title { item.title = title }
         if let due { item.due = due.value }
         if let assignee { item.assignees = assignee.value.map { [$0] } ?? [] }
+        if let transition {
+            item.status = transition.toStatus
+            item.isCompleted = transition.toDone
+            item.completedAt = transition.toDone ? (item.completedAt ?? .now) : nil
+        }
         if let completed {
             item.isCompleted = completed
             item.completedAt = completed ? (item.completedAt ?? .now) : nil
@@ -122,6 +131,7 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         if result.title == item.title { result.title = nil }
         if let due = result.due, due.value == item.due { result.due = nil }
         if let assignee = result.assignee, assignee.ids == (item.assignees ?? []).map(\.id) { result.assignee = nil }
+        if let transition = result.transition, transition.toStatus == item.status { result.transition = nil }
         if result.completed == item.isCompleted {
             result.completed = nil
             result.completionChoice = nil
@@ -137,11 +147,44 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         if due != nil, remote.due != base.due { fields.append("due date") }
         if completed != nil, remote.isCompleted != base.isCompleted { fields.append("completion") }
         if assignee != nil, remote.assignees?.map(\.id) != base.assignees?.map(\.id) { fields.append("assignee") }
+        if transition != nil, remote.status != base.status { fields.append("status") }
         return fields
     }
 }
 
 /// One way to complete or reopen an item, such as a Jira workflow transition.
+/// A Jira status an issue can move to now, through one of its workflow's transitions.
+nonisolated struct StatusChoice: Codable, Hashable, Sendable, Identifiable {
+    /// The transition's ID.
+    var transitionID: String
+    /// "Start Progress → In Progress", or "Close → Done · Won't Do" with a resolution.
+    var label: String
+    var toStatus: String
+    var toDone: Bool
+    /// A resolution the transition requires (Jira resolution ID).
+    var resolutionID: String?
+
+    var id: String { transitionID + "/" + (resolutionID ?? "") }
+}
+
+/// A comment on a task, newest last.
+nonisolated struct TaskComment: Identifiable, Hashable, Sendable {
+    var id: String
+    var author: String
+    var created: Date?
+    /// Inline Markdown.
+    var markdown: String
+    /// A service desk note only agents see.
+    var isInternal: Bool
+}
+
+nonisolated struct CommentThread: Hashable, Sendable {
+    /// Oldest first.
+    var comments: [TaskComment]
+    /// A service desk request: comments either reply to the customer or stay internal.
+    var hasCustomers: Bool
+}
+
 nonisolated struct CompletionChoice: Codable, Hashable, Sendable, Identifiable {
     var id: String
     /// "Done", or "Done · Won't Do" when a resolution comes with it.

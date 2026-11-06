@@ -43,12 +43,13 @@ struct TaskListView: View {
             if sections.isEmpty { emptyState }
         }
         .onKeyPress(.space) {
-            guard let id = ui.selection, let task = store.task(id), task.item.capabilities.complete.isSupported else { return .ignored }
+            // Typing a comment inside the expanded row: a space is just a space.
+            guard !Self.isTyping, let id = ui.selection, let task = store.task(id), task.item.capabilities.complete.isSupported else { return .ignored }
             store.setCompleted(id, !task.item.isCompleted)
             return .handled
         }
         .onKeyPress(.return) {
-            guard ui.selection != nil else { return .ignored }
+            guard !Self.isTyping, ui.selection != nil else { return .ignored }
             ui.editing = ui.selection
             return .handled
         }
@@ -64,6 +65,9 @@ struct TaskListView: View {
             if let id = leavingExpanded, !new.contains(id) { leavingExpanded = nil }
         }
     }
+
+    /// Whether a text field (a comment box, say) has the keyboard.
+    private static var isTyping: Bool { NSApp.keyWindow?.firstResponder is NSText }
 
     @ViewBuilder
     private var emptyState: some View {

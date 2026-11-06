@@ -177,6 +177,33 @@ final class TaskStore {
         }
     }
 
+    // MARK: - Comments
+
+    /// Kept while Rover runs, so an expanded task shows them at once and then updates.
+    private(set) var comments: [TaskID: CommentThread] = [:]
+    private(set) var commentErrors: [TaskID: String] = [:]
+
+    func loadComments(_ id: TaskID) async {
+        guard let item = items[id], let connector = connectors[id.source] else { return }
+        do {
+            comments[id] = try await connector.comments(for: item)
+            commentErrors[id] = nil
+        } catch {
+            commentErrors[id] = SourceError.from(error, source: id.source).localizedDescription
+        }
+    }
+
+    /// Posts straight to the source (no offline queue): a comment others read shouldn't go out late without you seeing it.
+    func addComment(_ text: String, internal isInternal: Bool, to id: TaskID) async throws {
+        guard let item = items[id], let connector = connectors[id.source] else { throw SourceError.notConnected(id.source) }
+        do {
+            try await connector.addComment(text, internal: isInternal, to: item)
+        } catch {
+            throw SourceError.from(error, source: id.source)
+        }
+        await loadComments(id)
+    }
+
     /// How long a completed row stays to play its slide-away animation.
     static let slideMilliseconds = 480
 

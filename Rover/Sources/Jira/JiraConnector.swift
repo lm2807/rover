@@ -27,6 +27,8 @@ final class JiraConnector: SourceConnector {
     private let http: HTTP
     private var token: String?
     private var createForms: [String: CreateFields] = [:]
+    /// Project type by project ID ("service_desk", "software"…), asked once each.
+    private var projectTypes: [String: String] = [:]
 
     init(defaults: UserDefaults = .standard, http: HTTP = HTTP(), loadToken: Bool = true) {
         self.defaults = defaults
@@ -194,6 +196,103 @@ final class JiraConnector: SourceConnector {
         return nil
     }
 
+    // MARK: - Status
+
+    func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) {
+        let response = try await request("GET", "/rest/api/3/issue/\(item.id.itemID)/transitions",
+                                         query: [URLQueryItem(name: "expand", value: "transitions.fields")]).json()
+        return Self.statusChoices(response)
+    }
+
+    /// Every transition Jira offers now. One that needs a resolution becomes a
+    /// choice per resolution; one that needs other fields is listed as blocked.
+    nonisolated static func statusChoices(_ response: [String: Any]) -> (choices: [StatusChoice], blocked: [String]) {
+        var choices: [StatusChoice] = []
+        var blocked: [String] = []
+        for transition in response.array("transitions") {
+            guard let id = transition.string("id"), let name = transition.string("name"),
+                  transition.bool("isAvailable") ?? true else { continue }
+            let to = transition.dict("to")
+            let toName = to?.string("name") ?? name
+            let toDone = to?.dict("statusCategory")?.string("key") == "done"
+            let label = toName.caseInsensitiveCompare(name) == .orderedSame ? name : "\(name) → \(toName)"
+            var resolutions: [[String: Any]]?
+            var missing: [String] = []
+            for (fieldID, value) in transition.dict("fields") ?? [:] {
+                guard let field = value as? [String: Any], field.bool("required") == true,
+                      field.bool("hasDefaultValue") != true else { continue }
+                if fieldID == "resolution" { resolutions = field.array("allowedValues") } else { missing.append(field.string("name") ?? fieldID) }
+            }
+            if !missing.isEmpty {
+                blocked.append("\(toName) (needs \(ListFormatter.localizedString(byJoining: missing.sorted())))")
+            } else if let resolutions {
+                for resolution in resolutions {
+                    guard let resolutionID = resolution.string("id") else { continue }
+                    choices.append(StatusChoice(transitionID: id, label: "\(label) · \(resolution.string("name") ?? resolutionID)",
+                                                toStatus: toName, toDone: toDone, resolutionID: resolutionID))
+                }
+            } else {
+                choices.append(StatusChoice(transitionID: id, label: label, toStatus: toName, toDone: toDone))
+            }
+        }
+        return (choices, blocked)
+    }
+
+    // MARK: - Comments
+
+    func comments(for item: TaskItem) async throws -> CommentThread? {
+        let serviceDesk = try await isServiceDesk(item)
+        let response = try await request("GET", "/rest/api/3/issue/\(item.id.itemID)/comment", query: [
+            URLQueryItem(name: "orderBy", value: "-created"),
+            URLQueryItem(name: "maxResults", value: "50"),
+        ]).json()
+        return CommentThread(comments: response.array("comments").compactMap { Self.comment($0, serviceDesk: serviceDesk) }.reversed(),
+                             hasCustomers: serviceDesk)
+    }
+
+    nonisolated static func comment(_ comment: [String: Any], serviceDesk: Bool) -> TaskComment? {
+        guard let id = comment.string("id") else { return nil }
+        return TaskComment(id: id, author: comment.dict("author")?.string("displayName") ?? "Someone",
+                           created: comment.string("created").flatMap(parseDate),
+                           markdown: JiraADF.markdown(comment["body"]) ?? "",
+                           // jsdPublic is false only for service desk notes customers don't see.
+                           isInternal: serviceDesk && comment.bool("jsdPublic") == false)
+    }
+
+    /// Service desk requests take Jira Service Management's comment endpoint, which
+    /// is the documented way to choose internal or public; others take a plain comment.
+    func addComment(_ text: String, internal isInternal: Bool, to item: TaskItem) async throws {
+        if try await isServiceDesk(item) {
+            _ = try await request("POST", "/rest/servicedeskapi/request/\(item.reference ?? item.id.itemID)/comment",
+                                  json: ["body": text, "public": !isInternal])
+        } else {
+            _ = try await request("POST", "/rest/api/3/issue/\(item.id.itemID)/comment", json: ["body": Self.document(text)])
+        }
+    }
+
+    private func isServiceDesk(_ item: TaskItem) async throws -> Bool {
+        guard let projectID = item.containerID else { return false }
+        if let type = projectTypes[projectID] { return type == "service_desk" }
+        let project = try await request("GET", "/rest/api/3/project/\(projectID)").json()
+        let type = project.string("projectTypeKey") ?? "unknown"
+        projectTypes[projectID] = type
+        return type == "service_desk"
+    }
+
+    /// Plain text as an Atlassian document: blank lines split paragraphs, single newlines become line breaks.
+    nonisolated static func document(_ text: String) -> [String: Any] {
+        let paragraphs = text.components(separatedBy: "\n\n").map { $0.trimmingCharacters(in: .newlines) }.filter { !$0.isEmpty }
+        return ["type": "doc", "version": 1, "content": paragraphs.map { paragraph -> [String: Any] in
+            let lines = paragraph.components(separatedBy: "\n")
+            var content: [[String: Any]] = []
+            for (index, line) in lines.enumerated() {
+                if index > 0 { content.append(["type": "hardBreak"]) }
+                if !line.isEmpty { content.append(["type": "text", "text": line]) }
+            }
+            return ["type": "paragraph", "content": content]
+        }]
+    }
+
     // MARK: - People
 
     /// Jira's own list of who can be assigned this issue.
@@ -234,7 +333,7 @@ final class JiraConnector: SourceConnector {
         if let due = change.due { fields["duedate"] = due.value.map { $0.day.iso as Any } ?? NSNull() }
 
         // Edit while the issue is open: some workflows lock fields once it's done.
-        let reopening = change.completed == false
+        let reopening = change.completed == false || (item.isCompleted && change.transition?.toDone == false)
         if !fields.isEmpty && !reopening { try await editFields(fields, item.id.itemID) }
         // Its own endpoint, so it works even when the edit screen has no Assignee field.
         if let assignee = change.assignee {
@@ -245,6 +344,11 @@ final class JiraConnector: SourceConnector {
             let choice = try await transitionChoice(for: item, key: key, completing: completed, chosen: change.completionChoice)
             var body: [String: Any] = ["transition": ["id": choice.id]]
             if let resolution = choice.detail { body["fields"] = ["resolution": ["id": resolution]] }
+            _ = try await request("POST", "/rest/api/3/issue/\(item.id.itemID)/transitions", json: body)
+        }
+        if let transition = change.transition {
+            var body: [String: Any] = ["transition": ["id": transition.transitionID]]
+            if let resolution = transition.resolutionID { body["fields"] = ["resolution": ["id": resolution]] }
             _ = try await request("POST", "/rest/api/3/issue/\(item.id.itemID)/transitions", json: body)
         }
         if !fields.isEmpty && reopening { try await editFields(fields, item.id.itemID) }

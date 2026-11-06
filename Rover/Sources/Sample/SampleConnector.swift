@@ -75,6 +75,36 @@ final class SampleConnector: SourceConnector {
 
     func currentPerson() async -> Person? { kind == .reminders ? nil : Self.me }
 
+    /// Comments by item; projects named in `serviceDesks` get internal notes and customer replies.
+    var commentsByItem: [TaskID: [TaskComment]] = [:]
+    var serviceDesks: Set<String> = ["IT"]
+
+    func comments(for item: TaskItem) async throws -> CommentThread? {
+        guard kind == .jira else { return nil }
+        try await Task.sleep(for: delay)
+        return CommentThread(comments: commentsByItem[item.id] ?? [], hasCustomers: serviceDesks.contains(item.container ?? ""))
+    }
+
+    func addComment(_ text: String, internal isInternal: Bool, to item: TaskItem) async throws {
+        try await Task.sleep(for: delay)
+        let isDesk = serviceDesks.contains(item.container ?? "")
+        commentsByItem[item.id, default: []].append(TaskComment(id: UUID().uuidString, author: Self.me.name, created: .now,
+                                                                markdown: Markdown.escape(text), isInternal: isDesk && isInternal))
+    }
+
+    func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) {
+        guard kind == .jira else { return ([], []) }
+        try await Task.sleep(for: delay)
+        let all = [
+            StatusChoice(transitionID: "11", label: "To Do", toStatus: "To Do", toDone: false),
+            StatusChoice(transitionID: "21", label: "Start Progress → In Progress", toStatus: "In Progress", toDone: false),
+            StatusChoice(transitionID: "31", label: "In Review", toStatus: "In Review", toDone: false),
+            StatusChoice(transitionID: "41", label: "Done · Done", toStatus: "Done", toDone: true, resolutionID: "10000"),
+            StatusChoice(transitionID: "41", label: "Done · Won't Do", toStatus: "Done", toDone: true, resolutionID: "10001"),
+        ]
+        return (all.filter { $0.toStatus != item.status }, ["Waiting for Customer (needs Reason)"])
+    }
+
     /// Returned once by the next `automaticChanges` (tests).
     var automatic: [TaskID: TaskChange] = [:]
 
@@ -156,6 +186,12 @@ enum SampleData {
             jira(4, "SEC-77", "Review device policy exceptions", "Security", "To Do", type: "Bug", due: due(3), updated: 8),
             jira(5, "IT-1102", "Order replacement security keys", "IT", "Done", done: true, updated: 30),
         ])
+        if let offboard = jiraSource.items.values.first(where: { $0.title == "Offboard contractor laptops" }) {
+            jiraSource.commentsByItem[offboard.id] = [
+                TaskComment(id: "c1", author: "Priya Shah", created: ago(26), markdown: "Three contractor laptops are due back by **Friday**.", isInternal: false),
+                TaskComment(id: "c2", author: "Sam Okafor", created: ago(5), markdown: "Two are in the IT closet. Still waiting on the one shipped from Denver.", isInternal: true),
+            ]
+        }
         jiraSource.choices["Write the runbook for an identity provider outage"] = [
             CompletionChoice(id: "31", label: "Done · Done", detail: "10000"),
             CompletionChoice(id: "31", label: "Done · Won't Do", detail: "10001"),
