@@ -83,22 +83,13 @@ struct TaskDetails: View {
         }
     }
 
-    /// A completion that hasn't saved yet can be called off rather than "reopened".
-    private func completeTitle(_ item: TaskItem) -> String {
-        if let pending = task.write?.change.completed { return pending ? "Cancel Completing" : "Cancel Reopening" }
-        return item.isCompleted ? "Reopen" : "Complete"
-    }
-
     @ViewBuilder
     private func actions(_ item: TaskItem) -> some View {
         let source = task.id.source.name
         let complete = item.capabilities.complete
+        // Completing is the circle (or Space, ⌘K); this spot is for the due date.
         FlowLayout(spacing: 6, lineSpacing: 6) {
-            Button(completeTitle(item), systemImage: item.isCompleted ? "arrow.uturn.backward.circle" : "checkmark.circle") {
-                store.setCompleted(task.id, !item.isCompleted)
-            }
-            .disabled(!complete.isSupported)
-            .help(complete.reason ?? "")
+            DueDateButton(task: task)
 
             Button("Edit…", systemImage: "pencil") { ui.editing = task.id }
 

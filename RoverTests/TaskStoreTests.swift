@@ -287,3 +287,22 @@ struct TextSizeTests {
         #expect(defaults.integer(forKey: "textSize") == 0)
     }
 }
+
+@Suite("Due date shortcuts")
+struct DueShortcutTests {
+    let calendar = Calendar(identifier: .gregorian)
+
+    func options(_ day: Int) -> [String] {
+        // November 2026: the 2nd is a Monday … the 8th a Sunday.
+        DueShortcut.options(today: CalendarDay(year: 2026, month: 11, day: day), calendar: calendar)
+            .map { "\($0.title) \($0.day.day)" }
+    }
+
+    @Test func choicesThroughTheWeek() {
+        #expect(options(2) == ["Today 2", "Tomorrow 3", "This Weekend 7", "Next Week 9"])   // Monday
+        #expect(options(5) == ["Today 5", "Tomorrow 6", "This Weekend 7", "Next Week 9"])   // Thursday
+        #expect(options(6) == ["Today 6", "Tomorrow 7", "Next Week 9"])                     // Friday: Saturday is tomorrow
+        #expect(options(7) == ["Today 7", "Tomorrow 8", "Next Week 9"])                     // Saturday
+        #expect(options(8) == ["Today 8", "Tomorrow 9"])                                    // Sunday: Monday is tomorrow
+    }
+}

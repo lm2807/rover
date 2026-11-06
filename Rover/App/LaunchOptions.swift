@@ -7,7 +7,7 @@ import Foundation
 ///   -sampleStates          also seeds unsaved, failed and conflicting changes
 ///   -view today            start in a view (all, today, upcoming, completed)
 ///   -select "dentist"      select the first task whose title contains this
-///   -sheet edit|create     open the edit sheet (on the selection) or New Task
+///   -sheet edit|create|due open the edit sheet (on the selection), New Task, or the due date menu
 ///   -noSources             sample mode with nothing connected (onboarding)
 ///   -wide                  open in the horizontal layout
 ///   -settings              open Settings at launch
