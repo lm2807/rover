@@ -19,6 +19,10 @@ final class SlackConnector: SourceConnector {
 
     private(set) var workspace: String?
     private(set) var userName: String?
+    /// Your Slack member ID (U…), so the message shortcut can tell it's you.
+    private(set) var userID: String?
+    /// Called after Disconnect, so the message shortcut stops too.
+    var onDisconnect: (() -> Void)?
     private(set) var lists: [SlackListRef]
     /// Lists that couldn't be read on the last refresh, by ID.
     private(set) var listErrors: [String: String] = [:]
@@ -34,6 +38,7 @@ final class SlackConnector: SourceConnector {
         self.http = http
         workspace = defaults.string(forKey: "slack.workspace")
         userName = defaults.string(forKey: "slack.user")
+        userID = defaults.string(forKey: "slack.userID")
         lists = (defaults.data(forKey: "slack.lists")).flatMap { try? JSONDecoder().decode([SlackListRef].self, from: $0) } ?? []
         token = loadToken ? Keychain.get(Self.tokenAccount) : nil
     }
@@ -63,8 +68,31 @@ final class SlackConnector: SourceConnector {
         self.token = token
         workspace = me.string("team")
         userName = me.string("user")
+        userID = me.string("user_id")
         defaults.set(workspace, forKey: "slack.workspace")
         defaults.set(userName, forKey: "slack.user")
+        defaults.set(userID, forKey: "slack.userID")
+    }
+
+    /// Your member ID, asked of Slack once if Rover connected before it kept it.
+    func myUserID() async throws -> String {
+        if let userID { return userID }
+        guard let id = try await call("auth.test", form: [:]).string("user_id") else {
+            throw SourceError.server("Slack didn't say who you are.")
+        }
+        userID = id
+        defaults.set(id, forKey: "slack.userID")
+        return id
+    }
+
+    /// A message's link, from Slack (which knows about threads), or nil if Slack won't say.
+    func permalink(channel: String, ts: String) async -> URL? {
+        let response = try? await call("chat.getPermalink", form: ["channel": channel, "message_ts": ts])
+        return response?.string("permalink").flatMap(URL.init(string:))
+    }
+
+    func canAssign(listID: String) async throws -> Bool {
+        try await schema(for: listID).assignee != nil
     }
 
     /// Adds a List by its link (or ID) after checking Rover can read it.
@@ -92,10 +120,12 @@ final class SlackConnector: SourceConnector {
         token = nil
         workspace = nil
         userName = nil
+        userID = nil
         lists = []
         schemas = [:]
         listErrors = [:]
-        for key in ["slack.workspace", "slack.user", "slack.lists"] { defaults.removeObject(forKey: key) }
+        for key in ["slack.workspace", "slack.user", "slack.userID", "slack.lists"] { defaults.removeObject(forKey: key) }
+        onDisconnect?()
     }
 
     private func saveLists() {
@@ -254,7 +284,8 @@ final class SlackConnector: SourceConnector {
 
     func create(_ task: NewTask) async throws -> TaskItem {
         let schema = try await schema(for: task.target.id)
-        let fields = schema.cells(title: task.title, due: task.due.map { .set($0) }, messageURL: task.messageURL)
+        let fields = schema.cells(title: task.title, due: task.due.map { .set($0) }, messageURL: task.messageURL,
+                                   assignees: task.assigneeIDs)
         let response = try await call("slackLists.items.create", json: ["list_id": task.target.id, "initial_fields": fields])
         let ref = lists.first { $0.id == task.target.id }
         guard let record = response.dict("item"),
@@ -338,6 +369,8 @@ final class SlackConnector: SourceConnector {
             return .notFound("Slack couldn't find that message.")
         case "access_denied", "permission_denied", "team_access_not_granted", "restricted_action":
             return .forbidden("Slack says you don't have permission to do that in this List.")
+        case "invalid_input_type", "invalid_column_id", "invalid_arguments":
+            return .server("Slack didn't accept one of the values Rover sent (\(code)).")
         case "uneditable_column":
             return .unsupported("Slack won't let Rover edit that column.")
         case "paid_only", "feature_not_enabled", "not_allowed":

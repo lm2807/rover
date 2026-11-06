@@ -152,4 +152,6 @@ nonisolated struct NewTask: Hashable, Sendable {
     var title: String
     var due: Due?
     var messageURL: URL?
+    /// Slack user IDs to assign, when the List has an assignee column.
+    var assigneeIDs: [String] = []
 }

@@ -42,6 +42,7 @@ Details:
 - **Lists are added by link** (in Slack: open the List › Copy link), because Slack has no API that lists your Lists. Lists need a paid Slack plan.
 - Columns: the primary column is the title. *Completed* is a `todo_completed` / `completed` column, or a checkbox named like "Done". *Due* is `todo_due_date` / `due_date`, or a date column named "Due". A List without a completion column is shown, but Rover disables Complete and says why.
 - **Open in Slack** opens the List: Slack doesn't document links to single List items.
+- **"Add to Rover" message shortcut** (optional, Settings › Slack › Message shortcut). On any message, More actions › Add to Rover creates an item in the chosen List: title from the message's first line, Message/Link column set to the message's permalink, and assigned to you if the List has an assignee column (`todo_assignee`, or a people column named Assignee/Owner, or the only people column). Rover replies with an ephemeral note only you see. How it works without a server: **Socket Mode**, a WebSocket Rover opens to Slack with an app-level `xapp-` token (`connections:write`), so the shortcut **only works while Rover is open**. Slack requires the `commands` bot scope and a bot user for shortcuts, so the manifest has them, but Rover never uses the bot token. An internal app's shortcut shows for everyone in the workspace, so Rover acts only when the person using it is the connected user.
 
 ### Apple Reminders
 - Connect asks macOS for Reminders access. macOS only offers full access for reminders. Lists can be hidden in Settings, and read-only lists can't be changed from Rover.
@@ -91,9 +92,10 @@ RoverTests       sync engine, views, Jira/Slack/Reminders mapping
 
 ## Status
 
-Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 39 unit tests.
+Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 43 unit tests.
 
 **Not yet exercised against live accounts**, and worth checking on first connect:
+- Slack shortcut: filling a to-do List's built-in Assignee column with `{"user": [id]}` (Slack documents that shape for people columns, not for `todo_assignee`). If Slack rejects it, Rover adds the item unassigned and says so. Also unconfirmed: the Socket Mode envelope type for message shortcuts (Rover handles any envelope by its payload type).
 - Slack: writing a `todo_completed` cell as `{"checkbox": true}`, and clearing a due date with `"date": []`. Slack documents neither, so if Slack rejects them, Rover shows Slack's error instead of pretending.
 - Jira: transitions and create flows on your real projects' workflows.
 - Reminders: the `x-apple-reminderkit://` deep link that opens a specific reminder isn't a documented URL scheme.

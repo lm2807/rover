@@ -16,13 +16,17 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
     var due: Column?
     var message: Column?
     var link: Column?
+    /// Who the item is assigned to: a to-do List's Assignee column, or a people column named like one.
+    var assignee: Column?
 
-    init(title: Column? = nil, completed: Column? = nil, due: Column? = nil, message: Column? = nil, link: Column? = nil) {
+    init(title: Column? = nil, completed: Column? = nil, due: Column? = nil, message: Column? = nil, link: Column? = nil,
+         assignee: Column? = nil) {
         self.title = title
         self.completed = completed
         self.due = due
         self.message = message
         self.link = link
+        self.assignee = assignee
     }
 
     /// From a list object's `list_metadata.schema`.
@@ -44,6 +48,9 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
         due = first(types: ["todo_due_date", "due_date"]) ?? named("date", "due")
         message = first(types: ["message"])
         link = first(types: ["link"])
+        let people = all.filter { $0.type == "user" }
+        assignee = first(types: ["todo_assignee", "assignee"]) ?? named("user", "assign|owner")
+            ?? (people.count == 1 ? people.first : nil)
     }
 
     var capabilities: Capabilities {
@@ -125,7 +132,7 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
 
     /// Cell values for `initial_fields` / `cells` (add `row_id` for updates).
     func cells(title: String? = nil, completed: Bool? = nil, due: TaskChange.DueChange? = nil,
-               messageURL: URL? = nil) -> [[String: Any]] {
+               messageURL: URL? = nil, assignees: [String] = []) -> [[String: Any]] {
         var cells: [[String: Any]] = []
         if let title, let column = self.title { cells.append(["column_id": column.id, "rich_text": Self.richText(title)]) }
         if let completed, let column = self.completed { cells.append(["column_id": column.id, "checkbox": completed]) }
@@ -138,6 +145,8 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
                                                                 "display_as_url": false, "display_name": "Slack message"]]])
             }
         }
+        // Slack documents `user` for people columns; to-do Lists' own Assignee column isn't documented.
+        if !assignees.isEmpty, let column = assignee { cells.append(["column_id": column.id, "user": assignees]) }
         return cells
     }
 }

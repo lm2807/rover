@@ -184,6 +184,46 @@ struct SlackTests {
         #expect(json.contains(#"{"column_id":"Col0MSG","message":["https:\/\/acme.slack.com\/archives\/C123\/p1700000000123456"]}"#))
     }
 
+    @Test func findsAndWritesTheAssignee() throws {
+        let todo = SlackListSchema(list: ["list_metadata": ["schema": [
+            ["id": "Col1", "name": "Title", "type": "text", "is_primary_column": true],
+            ["id": "Col2", "name": "Requester", "type": "user"],
+            ["id": "Col3", "name": "Assignee", "type": "todo_assignee"],
+        ]]])
+        #expect(todo.assignee?.id == "Col3")
+        let named = SlackListSchema(list: ["list_metadata": ["schema": [
+            ["id": "Col2", "name": "Requester", "type": "user"],
+            ["id": "Col4", "name": "Owner", "type": "user"],
+        ]]])
+        #expect(named.assignee?.id == "Col4")
+        // Two people columns and neither looks like an assignee: don't guess.
+        let unclear = SlackListSchema(list: ["list_metadata": ["schema": [
+            ["id": "Col2", "name": "Requester", "type": "user"],
+            ["id": "Col5", "name": "Reviewer", "type": "user"],
+        ]]])
+        #expect(unclear.assignee == nil)
+
+        let cells = todo.cells(title: "Hi", assignees: ["U123"])
+        let json = String(decoding: try JSONSerialization.data(withJSONObject: cells, options: .sortedKeys), as: UTF8.self)
+        #expect(json.contains(#"{"column_id":"Col3","user":["U123"]}"#))
+        #expect(!unclear.cells(title: "Hi", assignees: ["U123"]).contains { $0["user"] != nil })
+    }
+
+    @Test func shortcutFallsBackToABuiltLink() {
+        let plain = SlackShortcutListener.fallbackLink(domain: "acme", channel: "C1", ts: "1700000000.123456", threadTS: nil)
+        #expect(plain?.absoluteString == "https://acme.slack.com/archives/C1/p1700000000123456")
+        let reply = SlackShortcutListener.fallbackLink(domain: "acme", channel: "C1", ts: "1700000000.123456", threadTS: "1699999999.000100")
+        #expect(SlackMessageLink(reply?.absoluteString ?? "")?.threadTS == "1699999999.000100")
+        #expect(SlackShortcutListener.fallbackLink(domain: nil, channel: "C1", ts: "1.2", threadTS: nil) == nil)
+    }
+
+    @Test func manifestDeclaresTheShortcut() {
+        let manifest = SlackSettings.manifest
+        #expect(manifest.contains("callback_id: rover_add_to_list"))
+        #expect(manifest.contains("socket_mode_enabled: true"))
+        #expect(manifest.contains("- commands"))
+    }
+
     @Test func parsesMessageLinks() throws {
         let link = try #require(SlackMessageLink("https://acme.slack.com/archives/C0123ABC/p1700000000123456?thread_ts=1699999999.000100&cid=C0123ABC"))
         #expect(link.channel == "C0123ABC")

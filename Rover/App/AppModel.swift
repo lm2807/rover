@@ -63,6 +63,8 @@ final class AppModel {
     let ui = UIState()
     let jira: JiraConnector?
     let slack: SlackConnector?
+    /// The "Add to Rover" message shortcut in Slack, heard while Rover is open.
+    let slackShortcut: SlackShortcutListener?
     let reminders: RemindersConnector?
     let window = WindowController()
     let isSample: Bool
@@ -88,6 +90,7 @@ final class AppModel {
             store = TaskStore(connectors: samples, persistence: nil)
             jira = nil
             slack = nil
+            slackShortcut = nil
             reminders = nil
         } else {
             isSample = false
@@ -98,6 +101,9 @@ final class AppModel {
             self.slack = slack
             self.reminders = reminders
             store = TaskStore(connectors: [jira, slack, reminders], persistence: Persistence(url: Persistence.defaultURL))
+            let shortcut = SlackShortcutListener(slack: slack, store: store)
+            slackShortcut = shortcut
+            slack.onDisconnect = { [weak shortcut] in shortcut?.turnOff() }
         }
         reminders?.onChange = { [weak self] in self?.remindersChanged() }
         window.textScale = { [ui] in ui.textScale }
@@ -110,6 +116,7 @@ final class AppModel {
         pathMonitor.start(queue: .main)
 
         guard !LaunchOptions.isTesting else { return }
+        slackShortcut?.start()
         Task {
             if LaunchOptions.sampleStates { await seedSampleStates() }
             await store.refresh()

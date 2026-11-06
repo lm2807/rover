@@ -277,11 +277,15 @@ struct SlackSettings: View {
                         Text("In Slack, open a List and choose Copy link. Slack has no way for apps to list your Lists, so add each one here. To-do Lists work best: their Completed and Due date columns map to Rover's.")
                             .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+
+                    if let shortcut = app.slackShortcut, !slack.lists.isEmpty {
+                        SlackShortcutSection(shortcut: shortcut, lists: slack.lists)
+                    }
                 }
             }
             .formStyle(.grouped)
         } else {
-            SampleNote()
+            SampleSlackSettings()
         }
     }
 
@@ -311,13 +315,25 @@ struct SlackSettings: View {
         }
     }
 
-    /// Only the user-token scopes Rover uses.
+    /// The user-token scopes Rover uses, plus the message shortcut (which Slack
+    /// requires a bot user and the bot `commands` scope for; Rover never uses the bot token).
     static let manifest = """
     display_information:
       name: Rover
       description: Shows your Slack List items in Rover and saves your changes back to them.
+    features:
+      bot_user:
+        display_name: Rover
+        always_online: false
+      shortcuts:
+        - name: Add to Rover
+          type: message
+          callback_id: \(SlackShortcutListener.callbackID)
+          description: Add this message to your Rover Slack List, assigned to you
     oauth_config:
       scopes:
+        bot:
+          - commands
         user:
           - lists:read
           - lists:write
@@ -326,10 +342,106 @@ struct SlackSettings: View {
           - im:history
           - mpim:history
     settings:
+      interactivity:
+        is_enabled: true
       org_deploy_enabled: false
-      socket_mode_enabled: false
+      socket_mode_enabled: true
       token_rotation_enabled: false
     """
+}
+
+/// Sets up the "Add to Rover" message shortcut: Socket Mode needs an app-level token.
+struct SlackShortcutSection: View {
+    @Bindable var shortcut: SlackShortcutListener
+    let lists: [SlackListRef]
+    @Environment(\.openURL) private var openURL
+    @State private var token = ""
+    @State private var busy = false
+    @State private var message: String?
+    @State private var copied = false
+
+    var body: some View {
+        Section {
+            if shortcut.isSetUp {
+                status
+                Picker("Adds to", selection: Binding(get: { shortcut.targetList?.id ?? "" }, set: { shortcut.listID = $0 })) {
+                    ForEach(lists) { Text($0.title).tag($0.id) }
+                }
+                if let result = shortcut.lastResult {
+                    LabeledContent("Last used") {
+                        Text(result).fixedSize(horizontal: false, vertical: true)
+                    }
+                    .scaledFont(.caption)
+                }
+                HStack {
+                    Spacer()
+                    Button("Turn Off Shortcut", role: .destructive) { shortcut.turnOff() }
+                }
+            } else {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Adds \u{201C}Add to Rover\u{201D} to every message's More actions menu in Slack. It puts the message in a List, linked back to it and assigned to you.")
+                    Text("1. In your Rover Slack app, open App Manifest, replace it with Rover's new manifest, and save.")
+                    HStack {
+                        Button(copied ? "Copied" : "Copy Manifest") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(SlackSettings.manifest, forType: .string)
+                            copied = true
+                        }
+                        Button("Open Slack Apps…") { openURL(URL(string: "https://api.slack.com/apps")!) }
+                    }
+                    Text("2. Reinstall the app to your workspace when Slack asks.")
+                    Text("3. In Basic Information › App-Level Tokens, generate a token with the connections:write scope and paste it here.")
+                }
+                .scaledFont(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+                SecureField("App-Level Token", text: $token, prompt: Text("xapp-…"))
+                if let message {
+                    Text(message).scaledFont(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
+                }
+                HStack {
+                    Spacer()
+                    if busy { ProgressView().controlSize(.small) }
+                    Button("Turn On Shortcut") { Task { await setUp() } }
+                        .disabled(busy || token.isEmpty)
+                }
+            }
+        } header: {
+            Text("Message shortcut")
+        } footer: {
+            Text("Works while Rover is open on this Mac: Rover keeps a connection open to Slack instead of using a server. Only you can use it, even though Slack shows it to everyone in the workspace. The token stays in your Keychain.")
+                .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    @ViewBuilder
+    private var status: some View {
+        switch shortcut.state {
+        case .ready:
+            Label("Ready. In Slack, hover a message, choose More actions (⋯), then Add to Rover.", systemImage: "checkmark.circle.fill")
+                .foregroundStyle(.green)
+        case .connecting:
+            Label("Connecting to Slack…", systemImage: "arrow.triangle.2.circlepath")
+                .foregroundStyle(.secondary)
+        case .failed(let reason):
+            Label(reason, systemImage: "exclamationmark.triangle.fill")
+                .foregroundStyle(Theme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+        case .off:
+            Label("Off", systemImage: "pause.circle").foregroundStyle(.secondary)
+        }
+    }
+
+    private func setUp() async {
+        busy = true
+        message = nil
+        defer { busy = false }
+        do {
+            try await shortcut.setUp(appToken: token)
+            token = ""
+        } catch {
+            message = SourceError.from(error, source: .slack).localizedDescription
+        }
+    }
 }
 
 // MARK: - Reminders
@@ -487,6 +599,26 @@ struct GeneralSettings: View {
             }
         }
         .formStyle(.grouped)
+    }
+}
+
+/// The shortcut setup with a made-up List, so it can be seen with -sampleData.
+private struct SampleSlackSettings: View {
+    @Environment(TaskStore.self) private var store
+    @State private var shortcut: SlackShortcutListener?
+
+    var body: some View {
+        Form {
+            Section { Text("Sample Slack (-sampleData).").scaledFont(.caption).foregroundStyle(.secondary) }
+            if let shortcut {
+                SlackShortcutSection(shortcut: shortcut, lists: [SlackListRef(id: "F0SAMPLE", title: "Rover Tasks")])
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            let defaults = UserDefaults(suiteName: "rover.sample.slack")!
+            shortcut = SlackShortcutListener(slack: SlackConnector(defaults: defaults, loadToken: false), store: store, defaults: defaults)
+        }
     }
 }
 
