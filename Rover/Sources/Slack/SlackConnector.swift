@@ -32,6 +32,8 @@ final class SlackConnector: SourceConnector {
     private let http: HTTP
     private var token: String?
     private var schemas: [String: SlackListSchema] = [:]
+    /// Workspace members by ID, read once per session (users:read).
+    private var directoryCache: [String: Person]?
 
     init(defaults: UserDefaults = .standard, http: HTTP = HTTP(), loadToken: Bool = true) {
         self.defaults = defaults
@@ -123,6 +125,7 @@ final class SlackConnector: SourceConnector {
         userID = nil
         lists = []
         schemas = [:]
+        directoryCache = nil
         listErrors = [:]
         for key in ["slack.workspace", "slack.user", "slack.userID", "slack.lists"] { defaults.removeObject(forKey: key) }
         onDisconnect?()
@@ -154,7 +157,57 @@ final class SlackConnector: SourceConnector {
         }
         // Every list failed: say so rather than showing an empty Slack.
         if let firstError, items.isEmpty, listErrors.count == lists.count { throw firstError }
-        return items
+        return await named(items)
+    }
+
+    /// Fills in assignees' names. Without users:read they stay "Slack member".
+    private func named(_ items: [TaskItem]) async -> [TaskItem] {
+        guard items.contains(where: { !($0.assignees ?? []).isEmpty }),
+              let directory = try? await directory() else { return items }
+        return items.map { item in
+            var item = item
+            item.assignees = item.assignees?.map { directory[$0.id] ?? $0 }
+            return item
+        }
+    }
+
+    private func directory() async throws -> [String: Person] {
+        if let directoryCache { return directoryCache }
+        var people: [String: Person] = [:]
+        var cursor: String?
+        repeat {
+            var form = ["limit": "200"]
+            if let cursor { form["cursor"] = cursor }
+            let page = try await call("users.list", form: form)
+            for member in page.array("members") {
+                guard let id = member.string("id"), id != "USLACKBOT",
+                      member.bool("deleted") != true, member.bool("is_bot") != true else { continue }
+                let profile = member.dict("profile") ?? [:]
+                let real = [profile.string("real_name"), member.string("real_name")].compactMap { $0 }.first { !$0.isEmpty }
+                let handle = [profile.string("display_name"), member.string("name")].compactMap { $0 }.first { !$0.isEmpty }
+                people[id] = Person(id: id, name: real ?? handle ?? id, detail: handle.map { "@\($0)" })
+            }
+            cursor = page.dict("response_metadata")?.string("next_cursor").flatMap { $0.isEmpty ? nil : $0 }
+        } while cursor != nil
+        directoryCache = people
+        return people
+    }
+
+    /// Members whose name or handle starts with what's been typed.
+    func people(matching query: String, for item: TaskItem) async throws -> [Person] {
+        let needle = query.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !needle.isEmpty else { return [] }
+        let matches = try await directory().values.filter { person in
+            let words = person.name.lowercased().split(separator: " ").map(String.init) + [person.name.lowercased()]
+            return words.contains { $0.hasPrefix(needle) }
+                || (person.detail?.lowercased().dropFirst().hasPrefix(needle) ?? false)
+        }
+        return Array(matches.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }.prefix(10))
+    }
+
+    func currentPerson() async -> Person? {
+        guard let id = try? await myUserID() else { return nil }
+        return (try? await directory())?[id] ?? Person(id: id, name: userName ?? "Me")
     }
 
     private func fetchList(_ ref: SlackListRef) async throws -> [TaskItem] {
@@ -201,9 +254,10 @@ final class SlackConnector: SourceConnector {
             let schema = SlackListSchema(list: list)
             schemas[listID] = schema
             let ref = lists.first { $0.id == listID }
-            return Self.item(from: response.dict("record") ?? [:], listID: listID,
-                             listTitle: Self.title(of: list) ?? ref?.title ?? "Slack List",
-                             permalink: list.string("permalink").flatMap(URL.init(string:)) ?? ref?.permalink, schema: schema)
+            let item = Self.item(from: response.dict("record") ?? [:], listID: listID,
+                                 listTitle: Self.title(of: list) ?? ref?.title ?? "Slack List",
+                                 permalink: list.string("permalink").flatMap(URL.init(string:)) ?? ref?.permalink, schema: schema)
+            return await named(item.map { [$0] } ?? []).first
         } catch SourceError.notFound {
             return nil
         }
@@ -231,6 +285,9 @@ final class SlackConnector: SourceConnector {
             due: SlackListSchema.day(SlackListSchema.field(record, schema.due)).map { Due(day: $0) },
             container: listTitle,
             containerID: listID,
+            // Names come from the member directory afterwards (see `named`).
+            assignees: schema.assignee == nil ? nil
+                : SlackListSchema.userIDs(SlackListSchema.field(record, schema.assignee)).map { Person(id: $0, name: "Slack member") },
             // Slack doesn't document links to single List items, so Open goes to the List.
             openURL: permalink,
             messageURL: messageURL,
@@ -246,7 +303,9 @@ final class SlackConnector: SourceConnector {
         guard let schema = schemas[listID] else { throw SourceError.server("Rover hasn't read this List yet. Refresh and try again.") }
         if change.completed != nil, let reason = schema.capabilities.complete.reason { throw SourceError.unsupported(reason) }
         if change.due != nil, let reason = schema.capabilities.editDue.reason { throw SourceError.unsupported(reason) }
-        let cells = schema.cells(title: change.title, completed: change.completed, due: change.due).map { cell in
+        if change.assignee != nil, let reason = schema.capabilities.editAssignee.reason { throw SourceError.unsupported(reason) }
+        let cells = schema.cells(title: change.title, completed: change.completed, due: change.due,
+                                 assignees: change.assignee?.ids).map { cell in
             cell.merging(["row_id": rowID]) { $1 }
         }
         if !cells.isEmpty {
@@ -285,7 +344,7 @@ final class SlackConnector: SourceConnector {
     func create(_ task: NewTask) async throws -> TaskItem {
         let schema = try await schema(for: task.target.id)
         let fields = schema.cells(title: task.title, due: task.due.map { .set($0) }, messageURL: task.messageURL,
-                                   assignees: task.assigneeIDs)
+                                   assignees: task.assigneeIDs.isEmpty ? nil : task.assigneeIDs)
         let response = try await call("slackLists.items.create", json: ["list_id": task.target.id, "initial_fields": fields])
         let ref = lists.first { $0.id == task.target.id }
         guard let record = response.dict("item"),

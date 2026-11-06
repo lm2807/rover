@@ -17,6 +17,8 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
     var status: String?
     /// The Jira issue type (Task, Sub-task, Epic…).
     var itemType: String?
+    /// Who it's assigned to; empty when no one, nil when the source has no assignees (Reminders).
+    var assignees: [Person]?
     /// The Jira description or the reminder's notes, as inline Markdown (read-only in Rover).
     var notes: String?
     /// Where "Open in …" goes: a web page, or an app URL (Reminders).
@@ -31,7 +33,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
 
     init(
         id: TaskID, title: String, isCompleted: Bool = false, completedAt: Date? = nil, due: Due? = nil,
-        container: String? = nil, containerID: String? = nil, reference: String? = nil, status: String? = nil, itemType: String? = nil, notes: String? = nil,
+        container: String? = nil, containerID: String? = nil, reference: String? = nil, status: String? = nil, itemType: String? = nil, assignees: [Person]? = nil, notes: String? = nil,
         openURL: URL? = nil, messageURL: URL? = nil, sourceUpdatedAt: Date? = nil, capabilities: Capabilities = .all
     ) {
         self.id = id
@@ -44,6 +46,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
         self.reference = reference
         self.status = status
         self.itemType = itemType
+        self.assignees = assignees
         self.notes = notes
         self.openURL = openURL
         self.messageURL = messageURL
@@ -57,6 +60,7 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
     var title: String?
     var due: DueChange?
     var completed: Bool?
+    var assignee: AssigneeChange?
     /// How to complete or reopen, when the source offers more than one way (a Jira transition).
     var completionChoice: CompletionChoice?
 
@@ -67,13 +71,31 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         var value: Due? { if case .set(let due) = self { due } else { nil } }
     }
 
-    var isEmpty: Bool { title == nil && due == nil && completed == nil }
+    enum AssigneeChange: Codable, Hashable, Sendable {
+        case set(Person)
+        case clear
+
+        var value: Person? { if case .set(let person) = self { person } else { nil } }
+        var ids: [String] { value.map { [$0.id] } ?? [] }
+    }
+
+    init(title: String? = nil, due: DueChange? = nil, completed: Bool? = nil, assignee: AssigneeChange? = nil,
+         completionChoice: CompletionChoice? = nil) {
+        self.title = title
+        self.due = due
+        self.completed = completed
+        self.assignee = assignee
+        self.completionChoice = completionChoice
+    }
+
+    var isEmpty: Bool { title == nil && due == nil && completed == nil && assignee == nil }
 
     /// This change followed by `later`: later values win.
     func merged(with later: TaskChange) -> TaskChange {
         var result = self
         if let title = later.title { result.title = title }
         if let due = later.due { result.due = due }
+        if let assignee = later.assignee { result.assignee = assignee }
         if let completed = later.completed {
             result.completed = completed
             result.completionChoice = later.completionChoice
@@ -86,6 +108,7 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         var item = item
         if let title { item.title = title }
         if let due { item.due = due.value }
+        if let assignee { item.assignees = assignee.value.map { [$0] } ?? [] }
         if let completed {
             item.isCompleted = completed
             item.completedAt = completed ? (item.completedAt ?? .now) : nil
@@ -98,6 +121,7 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         var result = self
         if result.title == item.title { result.title = nil }
         if let due = result.due, due.value == item.due { result.due = nil }
+        if let assignee = result.assignee, assignee.ids == (item.assignees ?? []).map(\.id) { result.assignee = nil }
         if result.completed == item.isCompleted {
             result.completed = nil
             result.completionChoice = nil
@@ -112,6 +136,7 @@ nonisolated struct TaskChange: Codable, Hashable, Sendable {
         if title != nil, remote.title != base.title { fields.append("title") }
         if due != nil, remote.due != base.due { fields.append("due date") }
         if completed != nil, remote.isCompleted != base.isCompleted { fields.append("completion") }
+        if assignee != nil, remote.assignees?.map(\.id) != base.assignees?.map(\.id) { fields.append("assignee") }
         return fields
     }
 }

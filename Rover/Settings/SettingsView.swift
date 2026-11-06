@@ -384,6 +384,7 @@ struct SlackSettings: View {
         user:
           - lists:read
           - lists:write
+          - users:read
           - channels:history
           - groups:history
           - im:history

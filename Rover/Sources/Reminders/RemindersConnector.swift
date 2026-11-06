@@ -143,7 +143,8 @@ final class RemindersConnector: SourceConnector {
             openURL: URL(string: "x-apple-reminderkit://REMCDReminder/\(reminder.calendarItemIdentifier)"),
             sourceUpdatedAt: reminder.lastModifiedDate,
             capabilities: Capabilities(complete: writable ? .yes : readOnly, editTitle: writable ? .yes : readOnly,
-                                       editDue: writable ? .yes : readOnly, dueTime: true)
+                                       editDue: writable ? .yes : readOnly, dueTime: true,
+                                       editAssignee: .no("Reminders can't be assigned to people."))
         )
     }
 

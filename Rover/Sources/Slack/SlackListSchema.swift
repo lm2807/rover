@@ -58,7 +58,8 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
             complete: completed != nil ? .yes : .no("This Slack List has no Completed column, so Rover can't complete its items."),
             editTitle: title != nil ? .yes : .no("Rover couldn't find this List's title column."),
             editDue: due != nil ? .yes : .no("This Slack List has no Due date column."),
-            dueTime: false
+            dueTime: false,
+            editAssignee: assignee != nil ? .yes : .no("This Slack List has no Assignee column.")
         )
     }
 
@@ -109,6 +110,16 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
         return field.string("value").flatMap(CalendarDay.init(iso:))
     }
 
+    /// Member IDs in a people cell.
+    static func userIDs(_ field: [String: Any]?) -> [String] {
+        guard let field else { return [] }
+        if let ids = field["user"] as? [String] { return ids }
+        if let value = field.string("value"), value.hasPrefix("U") || value.hasPrefix("W") {
+            return value.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        }
+        return []
+    }
+
     static func messageURL(_ field: [String: Any]?) -> URL? {
         guard let field else { return nil }
         if let messages = field["message"] as? [[String: Any]], let value = messages.first?.string("value") { return URL(string: value) }
@@ -132,7 +143,7 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
 
     /// Cell values for `initial_fields` / `cells` (add `row_id` for updates).
     func cells(title: String? = nil, completed: Bool? = nil, due: TaskChange.DueChange? = nil,
-               messageURL: URL? = nil, assignees: [String] = []) -> [[String: Any]] {
+               messageURL: URL? = nil, assignees: [String]? = nil) -> [[String: Any]] {
         var cells: [[String: Any]] = []
         if let title, let column = self.title { cells.append(["column_id": column.id, "rich_text": Self.richText(title)]) }
         if let completed, let column = self.completed { cells.append(["column_id": column.id, "checkbox": completed]) }
@@ -146,7 +157,8 @@ nonisolated struct SlackListSchema: Hashable, Sendable {
             }
         }
         // Slack documents `user` for people columns; to-do Lists' own Assignee column isn't documented.
-        if !assignees.isEmpty, let column = assignee { cells.append(["column_id": column.id, "user": assignees]) }
+        // An empty list clears the column, like an empty date.
+        if let assignees, let column = assignee { cells.append(["column_id": column.id, "user": assignees]) }
         return cells
     }
 }

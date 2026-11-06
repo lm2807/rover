@@ -25,6 +25,11 @@ protocol SourceConnector: AnyObject {
     func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm
     func create(_ task: NewTask) async throws -> TaskItem
 
+    /// People who could be assigned `item`, matching what's been typed.
+    func people(matching query: String, for item: TaskItem) async throws -> [Person]
+    /// You, as this source knows you (for "Assign to Me").
+    func currentPerson() async -> Person?
+
     /// Forgets credentials and settings for this source.
     func disconnect()
 }
@@ -33,6 +38,8 @@ extension SourceConnector {
     var warning: String? { nil }
     func editCapabilities(for item: TaskItem) async throws -> Capabilities { item.capabilities }
     func createKinds(for target: CreateTarget) async throws -> [CreateTarget.Kind] { [] }
+    func people(matching query: String, for item: TaskItem) async throws -> [Person] { [] }
+    func currentPerson() async -> Person? { nil }
 }
 
 nonisolated enum ConnectionState: Equatable, Sendable {

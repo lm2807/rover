@@ -69,6 +69,7 @@ final class JiraConnector: SourceConnector {
         defaults.set(site, forKey: "jira.site")
         defaults.set(email, forKey: "jira.email")
         defaults.set(accountID, forKey: "jira.accountID")
+        defaults.set(me.string("displayName"), forKey: "jira.displayName")
     }
 
     /// Checks the JQL with Jira, then uses it for future refreshes.
@@ -89,7 +90,7 @@ final class JiraConnector: SourceConnector {
         createForms = [:]
         hiddenTypes = []
         typeCounts = [:]
-        for key in ["jira.site", "jira.email", "jira.accountID", "jira.hiddenTypes", "jira.typeCounts"] { defaults.removeObject(forKey: key) }
+        for key in ["jira.site", "jira.email", "jira.accountID", "jira.displayName", "jira.hiddenTypes", "jira.typeCounts"] { defaults.removeObject(forKey: key) }
     }
 
     nonisolated static func normalizedSite(_ raw: String) -> String {
@@ -101,7 +102,7 @@ final class JiraConnector: SourceConnector {
 
     // MARK: - Reading
 
-    nonisolated static let fields = ["summary", "status", "duedate", "project", "issuetype", "updated", "statuscategorychangedate", "description"]
+    nonisolated static let fields = ["summary", "status", "duedate", "project", "issuetype", "updated", "statuscategorychangedate", "description", "assignee"]
 
     /// The user's filter, limited to open issues plus ones finished in the last two weeks.
     nonisolated static func query(for filter: String) -> String {
@@ -170,11 +171,17 @@ final class JiraConnector: SourceConnector {
             reference: key,
             status: status?.string("name"),
             itemType: fields.dict("issuetype")?.string("name"),
+            assignees: fields.dict("assignee").flatMap(person).map { [$0] } ?? [],
             notes: JiraADF.markdown(fields["description"]),
             openURL: URL(string: "https://\(site)/browse/\(key)"),
             sourceUpdatedAt: fields.string("updated").flatMap(parseDate),
             capabilities: Capabilities(dueTime: false)
         )
+    }
+
+    nonisolated static func person(_ user: [String: Any]) -> Person? {
+        guard let id = user.string("accountId") else { return nil }
+        return Person(id: id, name: user.string("displayName") ?? "Someone in Jira", detail: user.string("emailAddress"))
     }
 
     nonisolated static func parseDate(_ string: String) -> Date? {
@@ -185,6 +192,27 @@ final class JiraConnector: SourceConnector {
             if let date = formatter.date(from: string) { return date }
         }
         return nil
+    }
+
+    // MARK: - People
+
+    /// Jira's own list of who can be assigned this issue.
+    func people(matching query: String, for item: TaskItem) async throws -> [Person] {
+        let response = try await request("GET", "/rest/api/3/user/assignable/search", query: [
+            URLQueryItem(name: "issueKey", value: item.reference ?? item.id.itemID),
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "maxResults", value: "10"),
+        ])
+        let users = (try? JSONSerialization.jsonObject(with: response.data)) as? [[String: Any]] ?? []
+        return users.filter { $0.bool("active") != false }.compactMap(Self.person)
+    }
+
+    func currentPerson() async -> Person? {
+        guard let accountID else { return nil }
+        if let name = defaults.string(forKey: "jira.displayName") { return Person(id: accountID, name: name, detail: email) }
+        guard let me = try? await request("GET", "/rest/api/3/myself").json(), let name = me.string("displayName") else { return nil }
+        defaults.set(name, forKey: "jira.displayName")
+        return Person(id: accountID, name: name, detail: email)
     }
 
     // MARK: - Writing
@@ -208,6 +236,11 @@ final class JiraConnector: SourceConnector {
         // Edit while the issue is open: some workflows lock fields once it's done.
         let reopening = change.completed == false
         if !fields.isEmpty && !reopening { try await editFields(fields, item.id.itemID) }
+        // Its own endpoint, so it works even when the edit screen has no Assignee field.
+        if let assignee = change.assignee {
+            _ = try await request("PUT", "/rest/api/3/issue/\(item.id.itemID)/assignee",
+                                  json: ["accountId": assignee.value.map { $0.id as Any } ?? NSNull()])
+        }
         if let completed = change.completed {
             let choice = try await transitionChoice(for: item, key: key, completing: completed, chosen: change.completionChoice)
             var body: [String: Any] = ["transition": ["id": choice.id]]

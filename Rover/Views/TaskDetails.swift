@@ -57,6 +57,9 @@ struct TaskDetails: View {
                 if let reference = item.reference { row("Issue", reference) }
                 if let type = item.itemType { row("Type", type) }
                 if let status = item.status { row("Status", status) }
+                if let assignees = item.assignees {
+                    row("Assignee", assignees.isEmpty ? "Unassigned" : ListFormatter.localizedString(byJoining: assignees.map(\.name)))
+                }
                 if let container = item.container { row(source.containerNoun.capitalized, container) }
                 row("Due", item.due.map { DueLabel.text(for: $0, today: .today(), overdue: false) } ?? "None")
                 if let updated = item.sourceUpdatedAt {

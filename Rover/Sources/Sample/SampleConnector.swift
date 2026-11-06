@@ -59,6 +59,22 @@ final class SampleConnector: SourceConnector {
         return names.map { CreateTarget(source: kind, id: $0, name: $0) }
     }
 
+    static let me = Person(id: "U0ME", name: "Alex Rivera", detail: "@alex")
+    static let people = [me,
+        Person(id: "U0001", name: "Priya Shah", detail: "@priya"),
+        Person(id: "U0002", name: "Sam Okafor", detail: "@sam.okafor"),
+        Person(id: "U0003", name: "Samantha Lee", detail: "@slee"),
+        Person(id: "U0004", name: "Jordan Kim", detail: "@jordan")]
+
+    func people(matching query: String, for item: TaskItem) async throws -> [Person] {
+        guard kind != .reminders else { return [] }
+        try await Task.sleep(for: delay)
+        let needle = query.lowercased()
+        return Self.people.filter { $0.name.lowercased().split(separator: " ").contains { $0.hasPrefix(needle) } }
+    }
+
+    func currentPerson() async -> Person? { kind == .reminders ? nil : Self.me }
+
     func createKinds(for target: CreateTarget) async throws -> [CreateTarget.Kind] {
         kind == .jira ? [.init(id: "task", name: "Task"), .init(id: "bug", name: "Bug")] : []
     }
@@ -100,13 +116,14 @@ enum SampleData {
         let ago = { (hours: Double) in Date.now.addingTimeInterval(-hours * 3600) }
         func jira(_ id: Int, _ key: String, _ title: String, _ project: String, _ status: String, type: String = "Task", due: Due? = nil, done: Bool = false, notes: String? = nil, updated: Double) -> TaskItem {
             TaskItem(id: TaskID(source: .jira, itemID: "\(id)"), title: title, isCompleted: done, completedAt: done ? ago(30) : nil,
-                     due: due, container: project, reference: key, status: status, itemType: type, notes: notes,
+                     due: due, container: project, reference: key, status: status, itemType: type, assignees: [SampleConnector.me], notes: notes,
                      openURL: URL(string: "https://example.atlassian.net/browse/\(key)"), sourceUpdatedAt: ago(updated),
                      capabilities: Capabilities(dueTime: false))
         }
         func slack(_ id: Int, _ title: String, due: Due? = nil, message: Bool = false, done: Bool = false, updated: Double) -> TaskItem {
             TaskItem(id: TaskID(source: .slack, itemID: "F0SAMPLE/Rec\(id)"), title: title, isCompleted: done, completedAt: done ? ago(5) : nil,
-                     due: due, container: "Team to-dos", openURL: URL(string: "https://example.slack.com/lists/T0SAMPLE/F0SAMPLE"),
+                     due: due, container: "Team to-dos", assignees: id == 2 ? [SampleConnector.people[1]] : id == 3 ? [] : [SampleConnector.me],
+                     openURL: URL(string: "https://example.slack.com/lists/T0SAMPLE/F0SAMPLE"),
                      messageURL: message ? URL(string: "https://example.slack.com/archives/C0SAMPLE/p1762300000000100") : nil,
                      sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: false))
         }

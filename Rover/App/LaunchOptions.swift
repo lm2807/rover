@@ -7,6 +7,7 @@ import Foundation
 ///   -sampleStates          also seeds unsaved, failed and conflicting changes
 ///   -view today            start in a view (all, today, upcoming, completed)
 ///   -select "dentist"      select the first task whose title contains this
+///   -assigneeSearch sa     with -sheet edit, type this into the assignee search
 ///   -sheet edit|create|due open the edit sheet (on the selection), New Task, or the due date menu
 ///   -noSources             sample mode with nothing connected (onboarding)
 ///   -wide                  open in the horizontal layout
@@ -25,6 +26,8 @@ enum LaunchOptions {
     static var view: TaskView? { value("-view").flatMap(TaskView.init(rawValue:)) }
     static var select: String? { value("-select") }
     static var sheet: String? { value("-sheet") }
+    /// Pre-fills the edit sheet's assignee search (screenshots).
+    static var assigneeSearch: String? { value("-assigneeSearch") }
 
     private static func value(_ flag: String) -> String? {
         guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }

@@ -14,6 +14,9 @@ struct EditTaskSheet: View {
     @State private var capabilities: Capabilities?
     @State private var checkError: String?
     @State private var loaded = false
+    @State private var assignee: Person?
+    @State private var assigneeTouched = false
+    @State private var me: Person?
 
     var body: some View {
         let task = store.task(id)
@@ -51,10 +54,24 @@ struct EditTaskSheet: View {
                     }
                     reason(caps.editDue)
                 }
+                if let original = task?.item.assignees {
+                    AssigneeField(source: source, original: original, selection: $assignee, touched: $assigneeTouched,
+                                  me: me, support: caps.editAssignee) { query in
+                        guard let task, let connector = store.connector(for: source) else { return [] }
+                        return try await connector.people(matching: query, for: task.item)
+                    }
+                }
             }
             .formStyle(.grouped)
-            .scrollDisabled(true)
-            .frame(minHeight: 220)
+            .frame(minHeight: task?.item.assignees == nil ? 220 : 430)
+
+            if leavesJiraFilter {
+                Label("Your Jira filter shows issues assigned to you, so this one will leave Rover once Jira saves it.",
+                      systemImage: "info.circle")
+                    .scaledFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
 
             if let checkError {
                 Label(checkError, systemImage: "exclamationmark.triangle")
@@ -75,6 +92,12 @@ struct EditTaskSheet: View {
         .padding(20)
         .scaledFrame(width: 380)
         .task { await load(task) }
+    }
+
+    private var leavesJiraFilter: Bool {
+        guard id.source == .jira, assigneeTouched, assignee?.id != me?.id,
+              let jira = store.connector(for: .jira) as? JiraConnector else { return false }
+        return jira.filter.localizedCaseInsensitiveContains("currentUser()")
     }
 
     private func saveTarget(_ item: TaskItem?) -> String {
@@ -99,6 +122,8 @@ struct EditTaskSheet: View {
             hasTime = due.time != nil
             dueDate = due.time ?? due.day.date()
         }
+        if let assignees = task.item.assignees, assignees.count == 1 { assignee = assignees.first }
+        if task.item.assignees != nil { me = await store.connector(for: id.source)?.currentPerson() }
         do {
             capabilities = try await store.connector(for: id.source)?.editCapabilities(for: task.base) ?? task.item.capabilities
         } catch {
@@ -116,6 +141,10 @@ struct EditTaskSheet: View {
         if caps.editDue.isSupported {
             let due: Due? = hasDue ? Due(day: CalendarDay(dueDate), time: caps.dueTime && hasTime ? dueDate : nil) : nil
             if due != task.item.due { change.due = due.map { .set($0) } ?? .clear }
+        }
+        if caps.editAssignee.isSupported, assigneeTouched, let original = task.item.assignees,
+           (assignee.map { [$0.id] } ?? []) != original.map(\.id) {
+            change.assignee = assignee.map { .set($0) } ?? .clear
         }
         if !change.isEmpty { store.perform(change, on: id) }
         dismiss()

@@ -73,6 +73,34 @@ nonisolated struct Capabilities: Codable, Hashable, Sendable {
     var editDue: Support = .yes
     /// Whether a due date can carry a time of day (Reminders only).
     var dueTime: Bool = false
+    var editAssignee: Support = .yes
 
     static let all = Capabilities()
+
+    init(complete: Support = .yes, editTitle: Support = .yes, editDue: Support = .yes, dueTime: Bool = false,
+         editAssignee: Support = .yes) {
+        self.complete = complete
+        self.editTitle = editTitle
+        self.editDue = editDue
+        self.dueTime = dueTime
+        self.editAssignee = editAssignee
+    }
+
+    /// Lenient, so a saved copy from before a capability existed still loads.
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        complete = try values.decodeIfPresent(Support.self, forKey: .complete) ?? .yes
+        editTitle = try values.decodeIfPresent(Support.self, forKey: .editTitle) ?? .yes
+        editDue = try values.decodeIfPresent(Support.self, forKey: .editDue) ?? .yes
+        dueTime = try values.decodeIfPresent(Bool.self, forKey: .dueTime) ?? false
+        editAssignee = try values.decodeIfPresent(Support.self, forKey: .editAssignee) ?? .yes
+    }
+}
+
+/// Someone a task can be assigned to: a Jira account or a Slack member.
+nonisolated struct Person: Codable, Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    /// A second line to tell people apart (an email or @handle).
+    var detail: String?
 }

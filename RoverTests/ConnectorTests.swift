@@ -271,3 +271,57 @@ struct RemindersTests {
         #expect(RemindersConnector.components(for: day!).hour == nil)
     }
 }
+
+@Suite("Assignees")
+struct AssigneeTests {
+    let me = Person(id: "acc-1", name: "Dan")
+    let priya = Person(id: "acc-2", name: "Priya")
+
+    func item(_ assignees: [Person]?) -> TaskItem {
+        TaskItem(id: TaskID(source: .jira, itemID: "1"), title: "x", assignees: assignees)
+    }
+
+    @Test func changeAppliesAndDropsNoOps() {
+        let change = TaskChange(assignee: .set(priya))
+        #expect(change.applied(to: item([me])).assignees == [priya])
+        #expect(change.removingNoOps(against: item([priya])).isEmpty)
+        #expect(TaskChange(assignee: .clear).removingNoOps(against: item([])).isEmpty)
+        #expect(!TaskChange(assignee: .clear).removingNoOps(against: item([me])).isEmpty)
+    }
+
+    @Test func reassignedElsewhereIsAConflict() {
+        let change = TaskChange(assignee: .set(priya))
+        #expect(change.conflictingFields(base: item([me]), remote: item([])) == ["assignee"])
+        #expect(change.conflictingFields(base: item([me]), remote: item([me])).isEmpty)
+    }
+
+    @Test func jiraReadsTheAssignee() throws {
+        let issue: [String: Any] = ["id": "1", "key": "A-1", "fields": [
+            "summary": "x", "status": ["name": "To Do", "statusCategory": ["key": "new"]],
+            "assignee": ["accountId": "acc-2", "displayName": "Priya Shah", "emailAddress": "priya@x.test"]]]
+        let assigned = try #require(JiraConnector.item(from: issue, site: "x.atlassian.net"))
+        #expect(assigned.assignees == [Person(id: "acc-2", name: "Priya Shah", detail: "priya@x.test")])
+        let unassigned: [String: Any] = ["id": "2", "key": "A-2", "fields": [
+            "summary": "y", "assignee": NSNull(), "status": ["name": "To Do", "statusCategory": ["key": "new"]]]]
+        #expect(try #require(JiraConnector.item(from: unassigned, site: "x.atlassian.net")).assignees == [])
+    }
+
+    @Test func slackReadsAndClearsPeopleCells() throws {
+        let schema = SlackListSchema(list: ["list_metadata": ["schema": [
+            ["id": "Col1", "name": "Title", "type": "text", "is_primary_column": true],
+            ["id": "Col3", "name": "Assignee", "type": "todo_assignee"],
+        ]]])
+        #expect(SlackListSchema.userIDs(["column_id": "Col3", "user": ["U1", "U2"]]) == ["U1", "U2"])
+        let cleared = String(decoding: try JSONSerialization.data(withJSONObject: schema.cells(assignees: []), options: .sortedKeys), as: UTF8.self)
+        #expect(cleared == #"[{"column_id":"Col3","user":[]}]"#)
+        #expect(schema.cells(title: "x").allSatisfy { $0["user"] == nil })
+        let none = SlackListSchema(list: ["list_metadata": ["schema": [["id": "Col1", "name": "Title", "type": "text", "is_primary_column": true]]]])
+        #expect(none.capabilities.editAssignee.reason == "This Slack List has no Assignee column.")
+    }
+
+    @Test func savedCapabilitiesFromBeforeAssigneesStillLoad() throws {
+        let old = #"{"complete":{"yes":{}},"editTitle":{"yes":{}},"editDue":{"yes":{}},"dueTime":false}"#
+        let capabilities = try JSONDecoder().decode(Capabilities.self, from: Data(old.utf8))
+        #expect(capabilities.editAssignee == .yes)
+    }
+}
