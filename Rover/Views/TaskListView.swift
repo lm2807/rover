@@ -6,6 +6,7 @@ struct TaskListView: View {
     @Environment(TaskStore.self) private var store
     @Environment(UIState.self) private var ui
     @Environment(\.openURL) private var openURL
+    @Environment(\.openSettings) private var openSettings
     var expandsSelection: Bool
 
     var body: some View {
@@ -59,6 +60,15 @@ struct TaskListView: View {
             ContentUnavailableView.search(text: ui.search)
         } else if store.isSyncing && store.tasks.isEmpty {
             ProgressView("Gathering your tasks…")
+        } else if slackHasNoLists && (ui.source == nil || ui.source == .slack) {
+            // Connected to Slack, but there's nothing to read until a List is added.
+            ContentUnavailableView {
+                Label("Add a Slack List", systemImage: SourceKind.slack.symbol)
+            } description: {
+                Text("Slack is connected, but Rover only reads the Lists you add. In Slack, open a List and choose Copy link, then add it in Settings.")
+            } actions: {
+                Button("Add a List…") { openSettings() }
+            }
         } else {
             ContentUnavailableView {
                 Label(ui.view.emptyMessage, systemImage: ui.view == .all ? "checkmark.seal" : ui.view.symbol)
@@ -66,6 +76,11 @@ struct TaskListView: View {
                 if let source = ui.source { Text("Showing only \(source.fullName).") }
             }
         }
+    }
+
+    private var slackHasNoLists: Bool {
+        guard let slack = store.connector(for: .slack) as? SlackConnector else { return false }
+        return slack.connection.isConnected && slack.lists.isEmpty
     }
 
     @ViewBuilder
