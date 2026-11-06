@@ -14,6 +14,8 @@ struct TaskDetails: View {
 
     var body: some View {
         let item = task.item
+        // Jira issues always get the space, so an empty description reads as empty rather than missing.
+        let notes = item.notes ?? (task.id.source == .jira ? "" : nil)
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             if !compact {
                 SourceBadge(source: task.id.source)
@@ -25,7 +27,7 @@ struct TaskDetails: View {
                 if task.write != nil || task.changedElsewhere { SyncStateView(task: task) }
             }
 
-            if compact, let notes = item.notes, width >= 560 * scale {
+            if compact, let notes, width >= 560 * scale {
                 // The expanded row is wide: the description fills the space beside the details.
                 HStack(alignment: .top, spacing: (24 * scale).rounded()) {
                     summary(item)
@@ -35,7 +37,7 @@ struct TaskDetails: View {
                 }
             } else {
                 summary(item)
-                if let notes = item.notes {
+                if let notes {
                     if !compact { Divider() }
                     NotesView(source: task.id.source, markdown: notes, compact: compact)
                 }
@@ -136,12 +138,14 @@ struct NotesView: View {
             Text(source == .jira ? "Description" : "Notes")
                 .scaledFont(.caption, weight: .semibold)
                 .foregroundStyle(.secondary)
-            Text(Self.attributed(markdown))
-                .scaledFont(compact ? .callout : .body)
-                .tint(.primary)
-                .lineLimit(compact && !showsAll ? 10 : nil)
-                .textSelection(.enabled)
-                .fixedSize(horizontal: false, vertical: true)
+            if markdown.isEmpty {
+                Text("No description in Jira. Service desk requests often keep their details in the request form; open the issue in Jira to see them.")
+                    .scaledFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                text
+            }
             if compact && isLong {
                 Button(showsAll ? "Show Less" : "Show More") { showsAll.toggle() }
                     .buttonStyle(.plain)
@@ -150,6 +154,15 @@ struct NotesView: View {
                     .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private var text: some View {
+        Text(Self.attributed(markdown))
+            .scaledFont(compact ? .callout : .body)
+            .tint(.primary)
+            .lineLimit(compact && !showsAll ? 10 : nil)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     nonisolated static func attributed(_ markdown: String) -> AttributedString {
