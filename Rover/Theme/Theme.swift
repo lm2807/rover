@@ -4,7 +4,7 @@ import SwiftUI
 /// Color is never the only cue: every badge and state also has an icon and words.
 enum Theme {
     /// The warm signal accent (also the asset catalog's AccentColor).
-    static let signal = Color(light: 0xB8501C, dark: 0xFF9A5C)
+    static let signal = Color(light: 0xA54616, dark: 0xE88246)
     /// Lunar surfaces: the window background and the raised panels on it.
     static let surface = Color(light: 0xF6F4F0, dark: 0x0F1520)
     static let panel = Color(light: 0xFFFFFF, dark: 0x172030)
