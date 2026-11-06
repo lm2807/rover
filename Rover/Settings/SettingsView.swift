@@ -325,6 +325,14 @@ struct SlackSettings: View {
                             .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
 
+                    Section {
+                        Toggle("Assign new items to me", isOn: Binding(get: { slack.autoAssignToMe },
+                                                                        set: { slack.autoAssignToMe = $0 }))
+                    } footer: {
+                        Text("When an item shows up unassigned in one of your Lists, made in Rover or added in Slack, Rover assigns it to you in Slack. Items already in a List when you add it aren't changed, and neither are completed ones. This applies to every List here, so turn it off if you add a shared team List.")
+                            .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    }
+
                     if let shortcut = app.slackShortcut, !slack.lists.isEmpty {
                         SlackShortcutSection(shortcut: shortcut, lists: slack.lists)
                     }

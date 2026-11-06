@@ -32,6 +32,20 @@ struct TaskStoreTests {
         #expect(Set(store.tasks.map(\.id)).count == 2)
     }
 
+    @Test func automaticChangesAreSavedAfterARefresh() async {
+        let me = Person(id: "U1", name: "Me")
+        let other = TaskID(source: .jira, itemID: "2")
+        source.failures["Rotate certificates"] = .forbidden("No permission.")
+        store.edit(id, title: "Mine, unsaved")   // a change that didn't save: left alone
+        await settle()
+        source.failures = [:]
+        source.automatic = [other: TaskChange(assignee: .set(me)), id: TaskChange(assignee: .set(me))]
+        await store.refresh()
+        await settle()
+        #expect(source.items[other]?.assignees == [me])
+        #expect(source.items[id]?.assignees == nil)
+    }
+
     @Test func successfulWriteIsRecordedOnlyFromTheSourcesReply() async {
         store.edit(id, title: "Rotate staging certificates")
         #expect(store.pending[id] != nil)

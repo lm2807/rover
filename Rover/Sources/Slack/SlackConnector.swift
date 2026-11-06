@@ -21,6 +21,14 @@ final class SlackConnector: SourceConnector {
     private(set) var userName: String?
     /// Your Slack member ID (U…), so the message shortcut can tell it's you.
     private(set) var userID: String?
+    /// Assign List items to you when they show up unassigned (made in Rover or in Slack).
+    var autoAssignToMe: Bool {
+        didSet { defaults.set(autoAssignToMe, forKey: "slack.autoAssign") }
+    }
+    /// Item IDs seen in each List, so a refresh can tell which items are new.
+    private var knownItems: [String: Set<String>]
+    /// New, unassigned items from the last fetch, waiting for `automaticChanges`.
+    private var newUnassigned: [TaskID] = []
     /// Called after Disconnect, so the message shortcut stops too.
     var onDisconnect: (() -> Void)?
     private(set) var lists: [SlackListRef]
@@ -41,6 +49,8 @@ final class SlackConnector: SourceConnector {
         workspace = defaults.string(forKey: "slack.workspace")
         userName = defaults.string(forKey: "slack.user")
         userID = defaults.string(forKey: "slack.userID")
+        autoAssignToMe = defaults.object(forKey: "slack.autoAssign") as? Bool ?? true
+        knownItems = (defaults.dictionary(forKey: "slack.knownItems") as? [String: [String]] ?? [:]).mapValues(Set.init)
         lists = (defaults.data(forKey: "slack.lists")).flatMap { try? JSONDecoder().decode([SlackListRef].self, from: $0) } ?? []
         token = loadToken ? Keychain.get(Self.tokenAccount) : nil
     }
@@ -113,6 +123,8 @@ final class SlackConnector: SourceConnector {
 
     func removeList(_ id: String) {
         lists.removeAll { $0.id == id }
+        knownItems[id] = nil
+        saveKnownItems()
         listErrors[id] = nil
         saveLists()
     }
@@ -125,9 +137,11 @@ final class SlackConnector: SourceConnector {
         userID = nil
         lists = []
         schemas = [:]
+        knownItems = [:]
+        newUnassigned = []
         directoryCache = nil
         listErrors = [:]
-        for key in ["slack.workspace", "slack.user", "slack.userID", "slack.lists"] { defaults.removeObject(forKey: key) }
+        for key in ["slack.workspace", "slack.user", "slack.userID", "slack.lists", "slack.knownItems"] { defaults.removeObject(forKey: key) }
         onDisconnect?()
     }
 
@@ -146,7 +160,15 @@ final class SlackConnector: SourceConnector {
         var firstError: Error?
         for ref in lists {
             do {
-                items += try await fetchList(ref)
+                let (listItems, ids) = try await fetchList(ref)
+                // Only a List Rover has read before can have new items; one just added is left as it is.
+                if let known = knownItems[ref.id] {
+                    newUnassigned += listItems.filter {
+                        !known.contains(Self.split($0.id).row) && $0.assignees == [] && !$0.isCompleted
+                    }.map(\.id)
+                }
+                knownItems[ref.id] = ids
+                items += listItems
                 listErrors[ref.id] = nil
             } catch {
                 let error = SourceError.from(error, source: .slack)
@@ -155,9 +177,21 @@ final class SlackConnector: SourceConnector {
                 firstError = firstError ?? error
             }
         }
+        saveKnownItems()
         // Every list failed: say so rather than showing an empty Slack.
         if let firstError, items.isEmpty, listErrors.count == lists.count { throw firstError }
         return await named(items)
+    }
+
+    private func saveKnownItems() {
+        defaults.set(knownItems.mapValues { Array($0).sorted() }, forKey: "slack.knownItems")
+    }
+
+    func automaticChanges() async -> [TaskID: TaskChange] {
+        let ids = newUnassigned
+        newUnassigned = []
+        guard autoAssignToMe, !ids.isEmpty, let me = await currentPerson() else { return [:] }
+        return Dictionary(ids.map { ($0, TaskChange(assignee: .set(me))) }) { first, _ in first }
     }
 
     /// Fills in assignees' names. Without users:read they stay "Slack member".
@@ -210,8 +244,10 @@ final class SlackConnector: SourceConnector {
         return (try? await directory())?[id] ?? Person(id: id, name: userName ?? "Me")
     }
 
-    private func fetchList(_ ref: SlackListRef) async throws -> [TaskItem] {
+    /// The items to show, and the IDs of every item in the List (for spotting new ones).
+    private func fetchList(_ ref: SlackListRef) async throws -> ([TaskItem], Set<String>) {
         var items: [TaskItem] = []
+        var ids = Set<String>()
         var cursor: String?
         var schema = schemas[ref.id] ?? SlackListSchema()
         var title = ref.title
@@ -227,6 +263,7 @@ final class SlackConnector: SourceConnector {
                 updateRef(ref.id, title: title, permalink: list.string("permalink").flatMap(URL.init(string:)))
             }
             for record in page.array("items") {
+                if let id = record.string("id") { ids.insert(id) }
                 guard let item = Self.item(from: record, listID: ref.id, listTitle: title, permalink: ref.permalink, schema: schema) else { continue }
                 // Like the other sources: open items, plus ones finished in the last two weeks.
                 if item.isCompleted, (item.sourceUpdatedAt ?? .distantPast) < recentCutoff { continue }
@@ -234,7 +271,7 @@ final class SlackConnector: SourceConnector {
             }
             cursor = page.dict("response_metadata")?.string("next_cursor").flatMap { $0.isEmpty ? nil : $0 }
         } while cursor != nil
-        return items
+        return (items, ids)
     }
 
     private func updateRef(_ id: String, title: String, permalink: URL?) {
@@ -343,8 +380,10 @@ final class SlackConnector: SourceConnector {
 
     func create(_ task: NewTask) async throws -> TaskItem {
         let schema = try await schema(for: task.target.id)
+        var assignees = task.assigneeIDs
+        if assignees.isEmpty, autoAssignToMe, schema.assignee != nil, let me = try? await myUserID() { assignees = [me] }
         let fields = schema.cells(title: task.title, due: task.due.map { .set($0) }, messageURL: task.messageURL,
-                                   assignees: task.assigneeIDs.isEmpty ? nil : task.assigneeIDs)
+                                   assignees: assignees.isEmpty ? nil : assignees)
         let response = try await call("slackLists.items.create", json: ["list_id": task.target.id, "initial_fields": fields])
         let ref = lists.first { $0.id == task.target.id }
         guard let record = response.dict("item"),
@@ -352,7 +391,9 @@ final class SlackConnector: SourceConnector {
                                    permalink: ref?.permalink, schema: schema) else {
             throw SourceError.server("Slack created the item but Rover couldn't read it. Refresh to see it.")
         }
-        return item
+        knownItems[task.target.id, default: []].insert(Self.split(item.id).row)
+        saveKnownItems()
+        return (await named([item])).first ?? item
     }
 
     /// The text of a message, to suggest a title for a task made from it.

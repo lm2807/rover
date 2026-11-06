@@ -111,6 +111,10 @@ final class TaskStore {
         do {
             let fetched = try await connector.fetchAll()
             merge(fetched, from: kind)
+            // Saved like any change you make, so a refusal shows up with Retry.
+            for (id, change) in await connector.automaticChanges() where pending[id] == nil && items[id] != nil {
+                perform(change, on: id)
+            }
             status[kind]?.lastSync = .now
             status[kind]?.lastError = connector.warning
             status[kind]?.authProblem = nil

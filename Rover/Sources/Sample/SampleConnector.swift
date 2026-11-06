@@ -75,6 +75,14 @@ final class SampleConnector: SourceConnector {
 
     func currentPerson() async -> Person? { kind == .reminders ? nil : Self.me }
 
+    /// Returned once by the next `automaticChanges` (tests).
+    var automatic: [TaskID: TaskChange] = [:]
+
+    func automaticChanges() async -> [TaskID: TaskChange] {
+        defer { automatic = [:] }
+        return automatic
+    }
+
     func createKinds(for target: CreateTarget) async throws -> [CreateTarget.Kind] {
         kind == .jira ? [.init(id: "task", name: "Task"), .init(id: "bug", name: "Bug")] : []
     }

@@ -29,6 +29,8 @@ protocol SourceConnector: AnyObject {
     func people(matching query: String, for item: TaskItem) async throws -> [Person]
     /// You, as this source knows you (for "Assign to Me").
     func currentPerson() async -> Person?
+    /// Changes Rover should make on its own after a fetch (Slack: assign new items to you).
+    func automaticChanges() async -> [TaskID: TaskChange]
 
     /// Forgets credentials and settings for this source.
     func disconnect()
@@ -40,6 +42,7 @@ extension SourceConnector {
     func createKinds(for target: CreateTarget) async throws -> [CreateTarget.Kind] { [] }
     func people(matching query: String, for item: TaskItem) async throws -> [Person] { [] }
     func currentPerson() async -> Person? { nil }
+    func automaticChanges() async -> [TaskID: TaskChange] { [:] }
 }
 
 nonisolated enum ConnectionState: Equatable, Sendable {
