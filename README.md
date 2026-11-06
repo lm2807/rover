@@ -75,7 +75,7 @@ scripts/shot.sh build/shots/x      # screenshot Rover's windows
 xcodebuild -project Rover.xcodeproj -scheme Rover -destination 'platform=macOS,arch=arm64' test
 ```
 
-Launch options are documented in `Rover/App/LaunchOptions.swift`. The icon art is drawn by `scripts/draw-icon.swift`. To build under your own team, copy `Local.example.xcconfig` to `Local.xcconfig`.
+Launch options are documented in `Rover/App/LaunchOptions.swift`. The app icon is `Rover/Resources/AppIcon.icon` (art in `Assets/rover.png`); the same art, rounded, is the `RoverMark` image on the welcome screen. To build under your own team, copy `Local.example.xcconfig` to `Local.xcconfig`.
 
 ### Layout
 ```
