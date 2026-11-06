@@ -5,6 +5,7 @@ import SwiftUI
 /// show the rest (progressive disclosure); the horizontal layout uses the
 /// detail pane instead.
 struct TaskRow: View {
+    @Environment(UIState.self) private var ui
     @Environment(\.textScale) private var scale
     let task: DisplayTask
     var expanded = false
@@ -15,13 +16,21 @@ struct TaskRow: View {
             CompletionButton(task: task)
                 .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + nudge }
             VStack(alignment: .leading, spacing: 4) {
-                Text(task.item.title)
-                    .strikethrough(task.isConfirmedDone, color: .secondary)
-                    .scaledFont(.body)
-                    .foregroundStyle(task.isConfirmedDone ? .secondary : .primary)
-                    .lineLimit(expanded ? nil : 2)
-                    .fixedSize(horizontal: false, vertical: true)
-                MetadataLine(item: task.item)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(task.item.title)
+                        .strikethrough(task.isConfirmedDone, color: .secondary)
+                        .scaledFont(.body)
+                        .foregroundStyle(task.isConfirmedDone ? .secondary : .primary)
+                        .lineLimit(expanded ? nil : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                    MetadataLine(item: task.item)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(.rect)
+                // Clicking the title of the open task closes it again. Only when expanded,
+                // so a click on any other row still just selects it.
+                .gesture(TapGesture().onEnded { ui.selection = nil }, including: expanded ? .all : .subviews)
+                .accessibilityAction(named: "Collapse") { if expanded { ui.selection = nil } }
                 if task.write != nil || task.changedElsewhere {
                     SyncStateView(task: task)
                 }
