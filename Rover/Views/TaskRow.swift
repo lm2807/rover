@@ -10,9 +10,10 @@ struct TaskRow: View {
     var expanded = false
 
     var body: some View {
+        let nudge = (5 * scale).rounded()
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             CompletionButton(task: task)
-                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + (5 * scale).rounded() }
+                .alignmentGuide(.firstTextBaseline) { $0[VerticalAlignment.center] + nudge }
             VStack(alignment: .leading, spacing: 4) {
                 Text(task.item.title)
                     .strikethrough(task.isConfirmedDone, color: .secondary)

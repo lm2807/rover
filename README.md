@@ -71,6 +71,7 @@ Details:
 Requires Xcode 27 and [XcodeGen](https://github.com/yonaskolb/XcodeGen).
 
 ```sh
+scripts/install.sh                 # build (Release), install in /Applications and open it
 scripts/dev.sh                     # build (Debug) and run with your real sources
 scripts/dev.sh -sampleData         # made-up tasks; nothing is saved or sent
 scripts/dev.sh -sampleData -sampleStates -select runbook -wide
