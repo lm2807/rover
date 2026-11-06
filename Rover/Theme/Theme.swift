@@ -16,8 +16,8 @@ enum Theme {
     static func color(for source: SourceKind) -> Color {
         switch source {
         case .jira: Color(light: 0x2457B8, dark: 0x7FA7FF)
-        case .slack: Color(light: 0x7A2E8C, dark: 0xD69AE6)
-        case .reminders: Color(light: 0x18765E, dark: 0x5FD3B0)
+        case .slack: Color(light: 0x7A6000, dark: 0xF2D04B)
+        case .reminders: Color(light: 0x1F7A35, dark: 0x6FD884)
         }
     }
 }
