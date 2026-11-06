@@ -134,6 +134,11 @@ struct JiraSettings: View {
                         Text("A JQL filter. Rover shows matching issues that are open, plus ones done in the last two weeks. New issues are assigned to you when Jira allows it, so they match the default filter.")
                             .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
+
+                    JiraTypesSection(counts: jira.typeCounts, hidden: jira.hiddenTypes) { hidden, types in
+                        jira.setHidden(hidden, types: types)
+                        store.didConnect(.jira)
+                    }
                 }
             }
             .formStyle(.grouped)
@@ -143,7 +148,7 @@ struct JiraSettings: View {
                 filter = jira.filter
             }
         } else {
-            SampleNote()
+            SampleJiraTypes()
         }
     }
 
@@ -171,6 +176,48 @@ struct JiraSettings: View {
             store.didConnect(.jira)
         } catch {
             filterMessage = "Jira didn't accept that filter: \(SourceError.from(error, source: .jira).localizedDescription)"
+        }
+    }
+}
+
+/// A checkbox per Jira issue type seen in your filter's results.
+struct JiraTypesSection: View {
+    let counts: [String: Int]
+    let hidden: Set<String>
+    let setHidden: (Bool, [String]) -> Void
+
+    var body: some View {
+        // Hidden types stay listed even when none are in the latest results, so they can be turned back on.
+        let names = Set(counts.keys).union(hidden).sorted { $0.localizedStandardCompare($1) == .orderedAscending }
+        let shown = names.filter { !hidden.contains($0) }.count
+        Section {
+            if names.isEmpty {
+                Text("Rover lists issue types here after it next updates from Jira.").foregroundStyle(.secondary)
+            }
+            ForEach(names, id: \.self) { name in
+                Toggle(isOn: Binding(get: { !hidden.contains(name) }, set: { setHidden(!$0, [name]) })) {
+                    HStack(spacing: 6) {
+                        Text(name)
+                        Text(counts[name].map { "\($0)" } ?? "none now")
+                            .scaledFont(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    }
+                }
+                .toggleStyle(.checkbox)
+            }
+        } header: {
+            HStack {
+                Text("Issue types to show")
+                Spacer()
+                Button("Select All") { setHidden(false, names) }
+                    .disabled(shown == names.count)
+                Button("Select None") { setHidden(true, names) }
+                    .disabled(shown == 0)
+            }
+            .buttonStyle(.link)
+            .scaledFont(.callout)
+        } footer: {
+            Text("The types in your filter's results, with how many of each. Rover hides unchecked types and doesn't change them in Jira. A type that's new to Rover shows up checked.")
+                .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
     }
 }
@@ -596,6 +643,22 @@ struct GeneralSettings: View {
             Section("Your data") {
                 Text("Rover keeps a copy of your tasks on this Mac so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Tokens are in your Keychain. Nothing is sent anywhere except to Jira and Slack themselves.")
                     .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .formStyle(.grouped)
+    }
+}
+
+/// Made-up issue types so the type checkboxes can be seen with -sampleData.
+private struct SampleJiraTypes: View {
+    @State private var hidden: Set<String> = ["Sub-task"]
+
+    var body: some View {
+        Form {
+            Section { Text("Sample Jira (-sampleData).").scaledFont(.caption).foregroundStyle(.secondary) }
+            JiraTypesSection(counts: ["Task": 12, "Sub-task": 7, "Epic": 2, "Bug": 3, "[System] Service request": 4],
+                             hidden: hidden) { isHidden, types in
+                if isHidden { hidden.formUnion(types) } else { hidden.subtract(types) }
             }
         }
         .formStyle(.grouped)

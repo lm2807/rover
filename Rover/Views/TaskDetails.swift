@@ -53,6 +53,7 @@ struct TaskDetails: View {
         VStack(alignment: .leading, spacing: compact ? 8 : 14) {
             Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 5) {
                 if let reference = item.reference { row("Issue", reference) }
+                if let type = item.itemType { row("Type", type) }
                 if let status = item.status { row("Status", status) }
                 if let container = item.container { row(source.containerNoun.capitalized, container) }
                 row("Due", item.due.map { DueLabel.text(for: $0, today: .today(), overdue: false) } ?? "None")

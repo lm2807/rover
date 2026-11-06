@@ -98,9 +98,9 @@ enum SampleData {
             return Due(day: day, time: Calendar.current.date(from: components))
         }
         let ago = { (hours: Double) in Date.now.addingTimeInterval(-hours * 3600) }
-        func jira(_ id: Int, _ key: String, _ title: String, _ project: String, _ status: String, due: Due? = nil, done: Bool = false, notes: String? = nil, updated: Double) -> TaskItem {
+        func jira(_ id: Int, _ key: String, _ title: String, _ project: String, _ status: String, type: String = "Task", due: Due? = nil, done: Bool = false, notes: String? = nil, updated: Double) -> TaskItem {
             TaskItem(id: TaskID(source: .jira, itemID: "\(id)"), title: title, isCompleted: done, completedAt: done ? ago(30) : nil,
-                     due: due, container: project, reference: key, status: status, notes: notes,
+                     due: due, container: project, reference: key, status: status, itemType: type, notes: notes,
                      openURL: URL(string: "https://example.atlassian.net/browse/\(key)"), sourceUpdatedAt: ago(updated),
                      capabilities: Capabilities(dueTime: false))
         }
@@ -127,8 +127,8 @@ enum SampleData {
                  Steps are in the [certificate runbook](https://example.atlassian.net/wiki/runbook).
                  """, updated: 3),
             jira(2, "IT-1088", "Offboard contractor laptops", "IT", "To Do", due: due(0), updated: 20),
-            jira(3, "PLAT-398", "Write the runbook for an identity provider outage", "Platform", "In Review", updated: 50),
-            jira(4, "SEC-77", "Review device policy exceptions", "Security", "To Do", due: due(3), updated: 8),
+            jira(3, "PLAT-398", "Write the runbook for an identity provider outage", "Platform", "In Review", type: "Epic", updated: 50),
+            jira(4, "SEC-77", "Review device policy exceptions", "Security", "To Do", type: "Bug", due: due(3), updated: 8),
             jira(5, "IT-1102", "Order replacement security keys", "IT", "Done", done: true, updated: 30),
         ])
         jiraSource.choices["Write the runbook for an identity provider outage"] = [

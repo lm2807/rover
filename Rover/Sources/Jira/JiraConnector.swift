@@ -15,6 +15,10 @@ final class JiraConnector: SourceConnector {
     private(set) var accountID: String?
     /// Which issues to show, as JQL. Rover adds "open, or done in the last 14 days".
     private(set) var filter: String
+    /// Issue types to leave out of Rover, by name (Settings › Jira).
+    private(set) var hiddenTypes: Set<String>
+    /// The issue types in your filter's results at the last refresh, with how many of each.
+    private(set) var typeCounts: [String: Int]
 
     static let defaultFilter = "assignee = currentUser()"
     private static let tokenAccount = "jira-api-token"
@@ -31,6 +35,8 @@ final class JiraConnector: SourceConnector {
         email = defaults.string(forKey: "jira.email")
         accountID = defaults.string(forKey: "jira.accountID")
         filter = defaults.string(forKey: "jira.filter") ?? Self.defaultFilter
+        hiddenTypes = Set(defaults.stringArray(forKey: "jira.hiddenTypes") ?? [])
+        typeCounts = defaults.dictionary(forKey: "jira.typeCounts") as? [String: Int] ?? [:]
         token = loadToken ? Keychain.get(Self.tokenAccount) : nil
     }
 
@@ -81,7 +87,9 @@ final class JiraConnector: SourceConnector {
         email = nil
         accountID = nil
         createForms = [:]
-        for key in ["jira.site", "jira.email", "jira.accountID"] { defaults.removeObject(forKey: key) }
+        hiddenTypes = []
+        typeCounts = [:]
+        for key in ["jira.site", "jira.email", "jira.accountID", "jira.hiddenTypes", "jira.typeCounts"] { defaults.removeObject(forKey: key) }
     }
 
     nonisolated static func normalizedSite(_ raw: String) -> String {
@@ -102,7 +110,23 @@ final class JiraConnector: SourceConnector {
     }
 
     func fetchAll() async throws -> [TaskItem] {
-        try await search(jql: Self.query(for: filter), limit: 500)
+        let all = try await search(jql: Self.query(for: filter), limit: 500)
+        // Hidden types are left out here rather than in the JQL, so a renamed or
+        // deleted type can't make Jira reject the whole search.
+        typeCounts = Self.countTypes(all)
+        defaults.set(typeCounts, forKey: "jira.typeCounts")
+        return all.filter { !hiddenTypes.contains($0.itemType ?? "") }
+    }
+
+    nonisolated static func countTypes(_ items: [TaskItem]) -> [String: Int] {
+        items.reduce(into: [:]) { counts, item in
+            if let type = item.itemType { counts[type, default: 0] += 1 }
+        }
+    }
+
+    func setHidden(_ hidden: Bool, types: [String]) {
+        if hidden { hiddenTypes.formUnion(types) } else { hiddenTypes.subtract(types) }
+        defaults.set(Array(hiddenTypes).sorted(), forKey: "jira.hiddenTypes")
     }
 
     private func search(jql: String, limit: Int) async throws -> [TaskItem] {
@@ -145,6 +169,7 @@ final class JiraConnector: SourceConnector {
             containerID: project?.string("id"),
             reference: key,
             status: status?.string("name"),
+            itemType: fields.dict("issuetype")?.string("name"),
             notes: JiraADF.markdown(fields["description"]),
             openURL: URL(string: "https://\(site)/browse/\(key)"),
             sourceUpdatedAt: fields.string("updated").flatMap(parseDate),

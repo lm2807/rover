@@ -54,6 +54,17 @@ struct JiraTests {
         #expect(JiraADF.markdown(["type": "doc", "content": [["type": "paragraph"]]]) == nil)
     }
 
+    @Test func readsAndCountsIssueTypes() throws {
+        let issue: [String: Any] = ["id": "1", "key": "A-1", "fields": [
+            "summary": "x", "issuetype": ["name": "Sub-task", "subtask": true],
+            "status": ["name": "To Do", "statusCategory": ["key": "new"]]]]
+        let item = try #require(JiraConnector.item(from: issue, site: "acme.atlassian.net"))
+        #expect(item.itemType == "Sub-task")
+        var task = item
+        task.itemType = "Task"
+        #expect(JiraConnector.countTypes([item, task, task]) == ["Sub-task": 1, "Task": 2])
+    }
+
     @Test func doneCategoryMeansCompleted() throws {
         let issue: [String: Any] = ["id": "1", "key": "A-1", "fields": [
             "summary": "x", "status": ["name": "Closed", "statusCategory": ["key": "done"]],
