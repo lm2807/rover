@@ -168,8 +168,7 @@ struct CreateTaskSheet: View {
         kinds = []; form = nil; kindID = nil
         do {
             kinds = try await connector.createKinds(for: target)
-            let last = UserDefaults.standard.string(forKey: "create.lastKind.\(target.id)")
-            kindID = kinds.first { $0.id == last }?.id ?? kinds.first { $0.name == "Task" }?.id ?? kinds.first?.id
+            kindID = CreateDefaults.kindID(in: kinds, for: target)
             if kinds.isEmpty { await loadForm() }
         } catch {
             self.error = SourceError.from(error, source: target.source).localizedDescription

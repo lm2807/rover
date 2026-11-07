@@ -72,6 +72,8 @@ final class AppModel {
     /// The "Add to Rover" message shortcut in Slack, heard while Rover is open.
     let slackShortcut: SlackShortcutListener?
     let reminders: RemindersConnector?
+    /// Where Tinycast's "Add Rover Task" sends new tasks, while Rover is open.
+    let inbox: TaskInbox?
     let window = WindowController()
     let isSample: Bool
 
@@ -111,6 +113,9 @@ final class AppModel {
             slackShortcut = shortcut
             slack.onDisconnect = { [weak shortcut] in shortcut?.turnOff() }
         }
+        let port = LaunchOptions.apiPort ?? (isSample ? nil : LocalHTTP.defaultPort)
+        let store = store
+        inbox = port.map { TaskInbox(store: store, port: $0) }
         reminders?.onChange = { [weak self] in self?.remindersChanged() }
         window.textScale = { [ui] in ui.textScale }
         if let view = LaunchOptions.view { ui.view = view }
@@ -123,6 +128,7 @@ final class AppModel {
 
         guard !LaunchOptions.isTesting else { return }
         slackShortcut?.start()
+        inbox?.start()
         Task {
             if LaunchOptions.sampleStates { await seedSampleStates() }
             await store.refresh()

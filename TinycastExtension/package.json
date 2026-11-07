@@ -1,0 +1,24 @@
+{
+  "$schema": "https://www.raycast.com/schemas/extension.json",
+  "name": "rover",
+  "title": "Rover",
+  "description": "Add tasks to Rover from Tinycast. Rover saves them to Jira, Slack Lists or Apple Reminders.",
+  "icon": "icon.png",
+  "author": "danberman",
+  "license": "MIT",
+  "commands": [
+    {
+      "name": "add-task",
+      "title": "Add Rover Task",
+      "subtitle": "Rover",
+      "description": "Create a task in Jira, Slack Lists or Apple Reminders through Rover.",
+      "mode": "view"
+    }
+  ],
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.10"
+  }
+}

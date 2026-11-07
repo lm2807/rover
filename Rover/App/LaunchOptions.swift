@@ -14,6 +14,7 @@ import Foundation
 ///   -wide                  open in the horizontal layout
 ///   -settings              open Settings at launch
 ///   -settingsTab reminders open Settings on this tab (jira, slack, reminders, general)
+///   -apiPort 51736         serve the Tinycast endpoint on this port (also in sample mode)
 enum LaunchOptions {
     private static let arguments = ProcessInfo.processInfo.arguments
 
@@ -31,6 +32,9 @@ enum LaunchOptions {
     static var demoToggle: String? { value("-demoToggle") }
     /// Pre-fills the edit sheet's assignee search (screenshots).
     static var assigneeSearch: String? { value("-assigneeSearch") }
+
+    /// The Tinycast endpoint's port, so a sample-data build can be tried beside the real Rover.
+    static var apiPort: UInt16? { value("-apiPort").flatMap(UInt16.init) }
 
     private static func value(_ flag: String) -> String? {
         guard let index = arguments.firstIndex(of: flag), index + 1 < arguments.count else { return nil }

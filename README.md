@@ -54,6 +54,15 @@ Details:
 - Changes made in Reminders appear right away (EventKit change notifications).
 - Disconnect stops Rover reading Reminders. The macOS permission stays until you turn it off in System Settings › Privacy & Security › Reminders (Settings links there).
 
+## Adding tasks from Tinycast
+
+**Add Rover Task** is a Tinycast extension (source in `TinycastExtension/`). In Tinycast, type a task and press **Tab**: a form opens with the text as its title, **Service** set to Jira and **Project** set to Information Technology (IT); ⌘↵ adds it. Slack Lists and Apple Reminders show a List picker instead.
+
+- **How it reaches Rover:** while Rover is open it listens on `127.0.0.1:51735` (loopback only, `Rover/Sync/TaskInbox.swift`). `GET /v1/targets` lists each connected service's projects or lists; `POST /v1/tasks` with `{"source", "target", "title"}` creates the task through the same path as New Task (remembered or "Task" issue type, refusing when the type needs fields Rover can't fill) and answers only once the service has confirmed it.
+- **Who may call it:** requests need an `X-Rover-Client` header, no `Origin` and a `Host` of `127.0.0.1` or `localhost` on that port. A web page can't send that header without a preflight Rover never answers, so websites can't create tasks. The extension never sees a Jira or Slack token.
+- **Rover closed:** the form says so and offers Open Rover. The first call makes macOS ask whether Tinycast may find devices on local networks; it must be allowed.
+- **Build and install:** `cd TinycastExtension && npm install && npm run build`, then in Tinycast choose Settings › Extensions › Add from folder › `dist` (or copy `dist/` to `~/Library/Application Support/com.tinycast.app.custom/extensions/rover/`). `-apiPort 51736` serves the endpoint from a sample-data build too.
+
 ## Sync behavior
 - **Identity:** each task is `source + the source's stable ID` (Jira issue ID, `listID/rowID`, reminder identifier), so refetching updates rows instead of duplicating them.
 - **Refresh:** on launch; every 5 min while open (5/15/30/manual in Settings); when Rover comes back to the front after ≥1 min; on ⌘R. Jira and Slack don't push changes, so their edits appear on the next refresh. Reminders updates immediately.
@@ -69,7 +78,7 @@ Details:
 ## Privacy
 - Tokens live in the login Keychain (this Mac only) and are never logged.
 - The local copy (`~/Library/Containers/com.danberman.rover/Data/Library/Application Support/Rover/tasks.json`) holds the fields needed to show and sync tasks, plus pending writes.
-- The app is sandboxed and talks only to your Jira site and `slack.com`. There's no Rover backend.
+- The app is sandboxed and talks only to your Jira site and `slack.com`, plus Tinycast on this Mac through the loopback-only endpoint above. There's no Rover backend.
 
 ## Build and run
 
