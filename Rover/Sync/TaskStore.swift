@@ -186,9 +186,15 @@ final class TaskStore {
     func loadComments(_ id: TaskID) async {
         guard let item = items[id], let connector = connectors[id.source] else { return }
         do {
-            comments[id] = try await connector.comments(for: item)
-            commentErrors[id] = nil
+            let thread = try await connector.comments(for: item)
+            // Grows into place rather than jumping when an open task's comments arrive.
+            withAnimation(.snappy(duration: 0.25)) {
+                comments[id] = thread
+                commentErrors[id] = nil
+            }
         } catch {
+            // Closing the task cancels the load; that isn't a failure worth showing.
+            if Task.isCancelled || error is CancellationError || (error as? URLError)?.code == .cancelled { return }
             commentErrors[id] = SourceError.from(error, source: id.source).localizedDescription
         }
     }

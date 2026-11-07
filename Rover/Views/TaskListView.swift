@@ -1,44 +1,55 @@
 import SwiftUI
 
 /// The task list for the current view, source and search. Arrow keys move the
-/// selection; Space completes, Return edits.
+/// selection; Space completes, Return edits, Escape deselects.
+///
+/// Drawn by Rover rather than with List: List on macOS rebuilds a row whose
+/// height changes instead of animating it, so a task couldn't open and close smoothly.
 struct TaskListView: View {
     @Environment(TaskStore.self) private var store
     @Environment(UIState.self) private var ui
     @Environment(\.openURL) private var openURL
     @Environment(\.openSettings) private var openSettings
+    @Environment(\.controlActiveState) private var activeState
+    @Environment(\.textScale) private var scale
     var expandsSelection: Bool
     /// A selected task you just completed: it stays expanded while it slides away, without the selection highlight.
     @State private var leavingExpanded: TaskID?
+    @FocusState private var focused: Bool
 
     var body: some View {
-        @Bindable var ui = ui
         let sections = ui.query.sections(store.tasks, slidingAway: store.slidingAway)
-        List(selection: $ui.selection) {
-            ForEach(sections) { section in
-                Section {
-                    ForEach(section.tasks) { task in
-                        TaskRow(task: task, expanded: expandsSelection && (ui.selection == task.id || leavingExpanded == task.id))
-                            .modifier(SlideAway(since: task.item.isCompleted ? store.slidingSince[task.id] : nil))
-                            .tag(task.id)
-                            .contextMenu { menu(for: task) }
-                            .listRowSeparator(.visible)
+        ScrollViewReader { proxy in
+            ScrollView {
+                // Not lazy: a lazy stack builds and drops rows as they scroll by, which ghosts them mid-animation.
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(sections) { section in
+                        Section {
+                            ForEach(Array(section.tasks.enumerated()), id: \.element.id) { index, task in
+                                let next = index + 1 < section.tasks.count ? section.tasks[index + 1].id : nil
+                                row(task, separator: next != nil && ui.selection != task.id && ui.selection != next)
+                            }
+                        } header: {
+                            header(section)
+                        }
                     }
-                } header: {
-                    HStack {
-                        Text(section.title)
-                        Spacer()
-                        Text("\(section.tasks.count)").monospacedDigit()
-                    }
-                    .scaledFont(.caption, weight: .semibold)
-                    .foregroundStyle(section.id == "overdue" ? Theme.overdue : .secondary)
-                    .accessibilityElement(children: .combine)
                 }
+                .padding(.horizontal, 6)
+                .padding(.bottom, 8)
+                .animation(.snappy(duration: 0.28), value: ui.selection)
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($focused)
+            .onAppear { focused = true }
+            .onKeyPress(.downArrow) { move(1, in: sections, proxy) }
+            .onKeyPress(.upArrow) { move(-1, in: sections, proxy) }
+            .onKeyPress(.escape) {
+                guard !Self.isTyping, ui.selection != nil else { return .ignored }
+                ui.selection = nil
+                return .handled
             }
         }
-        .listStyle(.inset)
-        .scrollContentBackground(.hidden)
-        .animation(.snappy(duration: 0.2), value: ui.selection)
         .overlay {
             if sections.isEmpty { emptyState }
         }
@@ -64,6 +75,69 @@ struct TaskListView: View {
             }
             if let id = leavingExpanded, !new.contains(id) { leavingExpanded = nil }
         }
+    }
+
+    private func row(_ task: DisplayTask, separator: Bool) -> some View {
+        let selected = ui.selection == task.id
+        let key = activeState == .key
+        return TaskRow(task: task, expanded: expandsSelection && (selected || leavingExpanded == task.id))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 1)
+            // The system's own selection colors, so it matches other Mac lists (and follows the accent color).
+            .background {
+                if selected {
+                    RoundedRectangle(cornerRadius: (8 * scale).rounded())
+                        .fill(Color(nsColor: key ? .selectedContentBackgroundColor : .unemphasizedSelectedContentBackgroundColor))
+                }
+            }
+            .environment(\.backgroundProminence, selected && key ? .increased : .standard)
+            .overlay(alignment: .bottom) {
+                if separator { Divider().padding(.leading, (40 * scale).rounded()).padding(.trailing, 8) }
+            }
+            .contentShape(.rect)
+            // Selects a row; off on the selected one, so its fields and text get clicks of their own.
+            .gesture(TapGesture().onEnded { select(task.id) }, including: selected ? .subviews : .all)
+            .contextMenu { menu(for: task) }
+            .modifier(SlideAway(since: task.item.isCompleted ? store.slidingSince[task.id] : nil))
+            .accessibilityAddTraits(selected ? [.isSelected] : [])
+            .accessibilityAction { select(task.id) }
+    }
+
+    private func header(_ section: TaskSection) -> some View {
+        HStack {
+            Text(section.title)
+            Spacer()
+            Text("\(section.tasks.count)").monospacedDigit()
+        }
+        .scaledFont(.caption, weight: .semibold)
+        .foregroundStyle(section.id == "overdue" ? Theme.overdue : .secondary)
+        .padding(.horizontal, 10)
+        .padding(.top, 10)
+        .padding(.bottom, 4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .bottom) { Divider().padding(.horizontal, 8) }
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    private func select(_ id: TaskID) {
+        ui.selection = id
+        focused = true
+    }
+
+    private func move(_ step: Int, in sections: [TaskSection], _ proxy: ScrollViewProxy) -> KeyPress.Result {
+        guard !Self.isTyping else { return .ignored }
+        let ids = sections.flatMap(\.tasks).map(\.id)
+        guard !ids.isEmpty else { return .ignored }
+        let target: TaskID
+        if let current = ui.selection, let index = ids.firstIndex(of: current) {
+            target = ids[min(max(index + step, 0), ids.count - 1)]
+        } else {
+            target = step > 0 ? ids[0] : ids[ids.count - 1]
+        }
+        ui.selection = target
+        withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(target) }
+        return .handled
     }
 
     /// Whether a text field (a comment box, say) has the keyboard.
@@ -134,12 +208,18 @@ private struct SlideAway: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     func body(content: Content) -> some View {
-        TimelineView(.animation(minimumInterval: nil, paused: since == nil)) { context in
-            let progress = since.map { Self.progress(context.date.timeIntervalSince($0)) } ?? 0
-            let slide = reduceMotion ? 0 : progress
+        // Only a leaving row gets the clock: wrapping every row in one made rows
+        // rebuild (and restart their layout) whenever they changed.
+        if let since {
+            TimelineView(.animation) { context in
+                let progress = Self.progress(context.date.timeIntervalSince(since))
+                let slide = reduceMotion ? 0 : progress
+                content
+                    .visualEffect { content, proxy in content.offset(x: proxy.size.width * slide) }
+                    .opacity(1 - progress)
+            }
+        } else {
             content
-                .visualEffect { content, proxy in content.offset(x: proxy.size.width * slide) }
-                .opacity(1 - progress)
         }
     }
 

@@ -10,7 +10,6 @@ struct TaskDetails: View {
     var compact = false
 
     @Environment(\.textScale) private var scale
-    @State private var width: CGFloat = 0
 
     var body: some View {
         let item = task.item
@@ -27,31 +26,29 @@ struct TaskDetails: View {
                 if task.write != nil || task.changedElsewhere { SyncStateView(task: task) }
             }
 
-            if compact, let notes, width >= 560 * scale {
-                // The expanded row is wide: the description fills the space beside the details.
-                HStack(alignment: .top, spacing: (24 * scale).rounded()) {
+            if compact && (notes != nil || task.id.source == .jira) {
+                // Beside the details when the row is wide enough, below them when it isn't. Decided
+                // during layout (not by measuring first), so opening a row doesn't lay it out twice.
+                SideBySide(minWidth: 560 * scale, leadingWidth: 300 * scale, spacing: (24 * scale).rounded(), stackSpacing: 8) {
                     summary(item)
-                        .frame(width: min(300 * scale, width * 0.5), alignment: .leading)
                     VStack(alignment: .leading, spacing: 14) {
-                        NotesView(source: task.id.source, markdown: notes, compact: true)
+                        if let notes { NotesView(source: task.id.source, markdown: notes, compact: true) }
                         if task.id.source == .jira { CommentsView(task: task, compact: true) }
                     }
-                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
             } else {
                 summary(item)
-                if let notes {
-                    if !compact { Divider() }
-                    NotesView(source: task.id.source, markdown: notes, compact: compact)
+                if !compact, let notes {
+                    Divider()
+                    NotesView(source: task.id.source, markdown: notes, compact: false)
                 }
-                if task.id.source == .jira {
-                    if !compact { Divider() }
-                    CommentsView(task: task, compact: compact)
+                if !compact, task.id.source == .jira {
+                    Divider()
+                    CommentsView(task: task, compact: false)
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
         .onAppear { store.markSeen(task.id) }
     }
 
@@ -172,5 +169,45 @@ struct NotesView: View {
         let links = text.runs.filter { $0.link != nil }.map(\.range)
         for range in links { text[range].underlineStyle = .single }
         return text
+    }
+}
+
+/// Two views side by side (the first at a fixed width, at most half) when the
+/// space allows, or stacked when it doesn't.
+private struct SideBySide: Layout {
+    var minWidth: CGFloat
+    var leadingWidth: CGFloat
+    var spacing: CGFloat
+    var stackSpacing: CGFloat
+
+    private func columns(_ width: CGFloat) -> (CGFloat, CGFloat)? {
+        guard width >= minWidth else { return nil }
+        let leading = min(leadingWidth, width * 0.5)
+        return (leading, width - leading - spacing)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard subviews.count == 2 else { return .zero }
+        let width = proposal.width ?? minWidth
+        if let (leading, trailing) = columns(width) {
+            let height = max(subviews[0].sizeThatFits(.init(width: leading, height: nil)).height,
+                             subviews[1].sizeThatFits(.init(width: trailing, height: nil)).height)
+            return CGSize(width: width, height: height)
+        }
+        let first = subviews[0].sizeThatFits(.init(width: width, height: nil)).height
+        let second = subviews[1].sizeThatFits(.init(width: width, height: nil)).height
+        return CGSize(width: width, height: first + (second > 0 ? stackSpacing + second : 0))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard subviews.count == 2 else { return }
+        if let (leading, trailing) = columns(bounds.width) {
+            subviews[0].place(at: bounds.origin, proposal: .init(width: leading, height: nil))
+            subviews[1].place(at: CGPoint(x: bounds.minX + leading + spacing, y: bounds.minY), proposal: .init(width: trailing, height: nil))
+        } else {
+            let first = subviews[0].sizeThatFits(.init(width: bounds.width, height: nil)).height
+            subviews[0].place(at: bounds.origin, proposal: .init(width: bounds.width, height: nil))
+            subviews[1].place(at: CGPoint(x: bounds.minX, y: bounds.minY + first + stackSpacing), proposal: .init(width: bounds.width, height: nil))
+        }
     }
 }

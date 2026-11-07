@@ -35,8 +35,10 @@ struct TaskRow: View {
                     SyncStateView(task: task)
                 }
                 if expanded {
+                    // Opens downward from under the title, and folds back up.
                     TaskDetails(task: task, compact: true)
                         .padding(.top, 4)
+                        .transition(.modifier(active: Unroll(shown: 0), identity: Unroll(shown: 1)).combined(with: .opacity))
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -124,5 +126,19 @@ struct FlowLayout: Layout {
         }
         if !current.indices.isEmpty { rows.append(current) }
         return rows
+    }
+}
+
+/// Shows the top `shown` fraction of a view: details unroll downward from under
+/// the title and roll back up into it, without ever covering it.
+private struct Unroll: ViewModifier {
+    var shown: CGFloat
+
+    func body(content: Content) -> some View {
+        content.mask(alignment: .top) {
+            GeometryReader { proxy in
+                Rectangle().frame(height: proxy.size.height * shown)
+            }
+        }
     }
 }

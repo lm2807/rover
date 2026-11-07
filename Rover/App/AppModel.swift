@@ -168,6 +168,15 @@ final class AppModel {
            let task = store.tasks.first(where: { $0.item.title.localizedCaseInsensitiveContains(needle) }) {
             ui.selection = task.id
         }
+        if let needle = LaunchOptions.demoToggle,
+           let task = store.tasks.first(where: { $0.item.title.localizedCaseInsensitiveContains(needle) }) {
+            Task { [ui] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(1.5))
+                    ui.selection = ui.selection == task.id ? nil : task.id
+                }
+            }
+        }
         switch LaunchOptions.sheet {
         case "edit": ui.editing = ui.selection
         case "create": ui.creating = .init(source: nil)

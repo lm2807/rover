@@ -8,6 +8,7 @@ import Foundation
 ///   -view today            start in a view (all, today, upcoming, completed)
 ///   -select "dentist"      select the first task whose title contains this
 ///   -assigneeSearch sa     with -sheet edit, type this into the assignee search
+///   -demoToggle "offboard" open and close that task on a timer
 ///   -sheet edit|create|due open the edit sheet (on the selection), New Task, or the due date menu
 ///   -noSources             sample mode with nothing connected (onboarding)
 ///   -wide                  open in the horizontal layout
@@ -26,6 +27,8 @@ enum LaunchOptions {
     static var view: TaskView? { value("-view").flatMap(TaskView.init(rawValue:)) }
     static var select: String? { value("-select") }
     static var sheet: String? { value("-sheet") }
+    /// Opens and closes this task every second and a half (recording the expand animation).
+    static var demoToggle: String? { value("-demoToggle") }
     /// Pre-fills the edit sheet's assignee search (screenshots).
     static var assigneeSearch: String? { value("-assigneeSearch") }
 
