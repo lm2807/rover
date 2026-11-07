@@ -44,6 +44,10 @@ struct TaskListView: View {
             .onAppear { focused = true }
             .onKeyPress(.downArrow) { move(1, in: sections, proxy) }
             .onKeyPress(.upArrow) { move(-1, in: sections, proxy) }
+            .onChange(of: ui.selection) { _, id in
+                // Selected some other way (search, a link, launch): bring it into view if it's off screen.
+                if let id { withAnimation(.snappy(duration: 0.25)) { proxy.scrollTo(id) } }
+            }
             .onKeyPress(.escape) {
                 guard !Self.isTyping, ui.selection != nil else { return .ignored }
                 ui.selection = nil

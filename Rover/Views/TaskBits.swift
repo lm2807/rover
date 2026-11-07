@@ -74,11 +74,14 @@ struct CompletionButton: View {
         // Until the source confirms, an asked-for completion looks pending, not done.
         let unconfirmed = task.write?.change.completed != nil
         let symbol = unconfirmed ? (done ? "checkmark.circle" : "circle.dashed") : (done ? "checkmark.circle.fill" : "circle")
+        let checking = store.checkingCompletion.contains(task.id)
         Button {
             store.setCompleted(task.id, !done)
         } label: {
             Image(systemName: symbol)
                 .scaledFont(size: 17)
+                .opacity(checking ? 0 : 1)
+                .overlay { if checking { ProgressView().controlSize(.small) } }
                 .foregroundStyle(done && !unconfirmed ? Theme.signal : support.isSupported ? Color.secondary : Color.secondary.opacity(0.4))
                 .contentTransition(.symbolEffect(.replace))
                 .frame(width: (24 * scale).rounded(), height: (24 * scale).rounded())
@@ -128,12 +131,19 @@ struct SyncStateView: View {
             case .needsChoice(let choices):
                 stateBox(icon: "arrow.triangle.turn.up.right.circle", tint: Theme.signal, title: "Choose how to finish",
                          message: "\(source) offers more than one way. Pick one:") {
-                    Menu("Choose…") {
-                        ForEach(choices) { choice in
+                    if choices.count <= 4 {
+                        // A few ways (Done, Won't Do…): one click each.
+                        ForEach(choices, id: \.self) { choice in
                             Button(choice.label) { store.choose(choice, for: task.id) }
                         }
+                    } else {
+                        Menu("Choose…") {
+                            ForEach(choices, id: \.self) { choice in
+                                Button(choice.label) { store.choose(choice, for: task.id) }
+                            }
+                        }
+                        .fixedSize()
                     }
-                    .fixedSize()
                     Button("Cancel") { store.discard(task.id) }
                 }
             }
@@ -155,7 +165,7 @@ struct SyncStateView: View {
             Text(message)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) { actions() }
+            FlowLayout(spacing: 6, lineSpacing: 6) { actions() }
                 .buttonStyle(.scaled)
         }
         .scaledFont(.caption)

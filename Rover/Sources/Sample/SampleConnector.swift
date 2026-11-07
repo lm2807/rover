@@ -92,6 +92,11 @@ final class SampleConnector: SourceConnector {
                                                                 markdown: Markdown.escape(text), isInternal: isDesk && isInternal))
     }
 
+    func completionChoices(for item: TaskItem) async throws -> [CompletionChoice]? {
+        try await Task.sleep(for: delay)
+        return choices[item.title]
+    }
+
     func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) {
         guard kind == .jira else { return ([], []) }
         try await Task.sleep(for: delay)

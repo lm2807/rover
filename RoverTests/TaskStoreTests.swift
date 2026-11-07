@@ -156,7 +156,7 @@ struct TaskStoreTests {
         source.delay = .milliseconds(150)
         source.failures["Rotate certificates"] = .offline
         store.setCompleted(id, true)
-        await settle()
+        try await Task.sleep(for: .milliseconds(200))   // past the "how can it finish?" check, into the save
         store.setCompleted(id, false)
         try await Task.sleep(for: .milliseconds(300))
         #expect(store.pending[id] == nil)
@@ -165,12 +165,41 @@ struct TaskStoreTests {
     @Test func undoingWhileASaveLandsSendsItBack() async throws {
         source.delay = .milliseconds(150)
         store.setCompleted(id, true)
-        await settle()
+        try await Task.sleep(for: .milliseconds(200))   // past the check, into the save
         store.setCompleted(id, false)
         try await Task.sleep(for: .milliseconds(500))
         #expect(store.pending[id] == nil)
         #expect(source.items[id]?.isCompleted == false, "the completion that landed was reversed")
         #expect(source.writes.count == 2)
+    }
+
+    @Test func undoingDuringTheCheckSendsNothing() async throws {
+        source.delay = .milliseconds(150)
+        store.setCompleted(id, true)
+        #expect(store.checkingCompletion.contains(id))
+        store.setCompleted(id, false)
+        try await Task.sleep(for: .milliseconds(300))
+        #expect(store.pending[id] == nil)
+        #expect(source.writes.isEmpty)
+        #expect(store.slidingAway.isEmpty)
+    }
+
+    @Test func severalWaysToFinishAskBeforeSlidingAway() async {
+        source.choices["Rotate certificates"] = [CompletionChoice(id: "31", label: "Done", detail: "1"),
+                                                 CompletionChoice(id: "31", label: "Won't Do", detail: "2")]
+        store.setCompleted(id, true)
+        await settle()
+        guard case .needsChoice(let choices) = store.pending[id]?.state else {
+            Issue.record("expected a choice, got \(String(describing: store.pending[id]?.state))")
+            return
+        }
+        #expect(store.slidingAway.isEmpty, "stays in the list until you choose")
+        #expect(source.writes.isEmpty, "nothing sent before choosing")
+        store.choose(choices[1], for: id)
+        #expect(store.slidingAway.contains(id))
+        await settle()
+        #expect(source.items[id]?.isCompleted == true)
+        #expect(store.pending[id] == nil)
     }
 
     @Test func multipleWaysToCompleteAskTheUser() async {

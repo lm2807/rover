@@ -163,13 +163,43 @@ final class TaskStore {
 
     // MARK: - Changes
 
+    /// Completions waiting to hear from the source how they can finish (Jira), each with
+    /// a token so undoing during the check makes its answer moot.
+    private var completionChecks: [TaskID: UUID] = [:]
+    var checkingCompletion: Set<TaskID> { Set(completionChecks.keys) }
+
     func setCompleted(_ id: TaskID, _ completed: Bool, choice: CompletionChoice? = nil) {
-        perform(TaskChange(completed: completed, completionChoice: choice), on: id)
-        guard completed else {
-            slidingSince[id] = nil
+        if !completed, completionChecks.removeValue(forKey: id) != nil { return }   // undone before anything was sent
+        guard completed, choice == nil, let task = task(id), task.write == nil, let connector = connectors[id.source] else {
+            finishCompleting(id, completed, choice: choice)
             return
         }
-        // The row shows its checkmark, slides out (TaskListView), then the list closes up.
+        // Ask first how it can be finished. More than one way (Done, Won't Do…) means
+        // asking you before anything is sent, and before the row slides away.
+        guard completionChecks[id] == nil else { return }
+        let token = UUID()
+        completionChecks[id] = token
+        Task {
+            let choices = try? await connector.completionChoices(for: task.base)
+            guard completionChecks[id] == token else { return }
+            completionChecks[id] = nil
+            if let choices, choices.count > 1 {
+                pending[id] = PendingWrite(id: id, base: task.base, change: TaskChange(completed: true), state: .needsChoice(choices))
+                save()
+            } else {
+                // One way (or the source can't say now): go ahead; a problem comes back with its message.
+                finishCompleting(id, true, choice: choices?.first)
+            }
+        }
+    }
+
+    private func finishCompleting(_ id: TaskID, _ completed: Bool, choice: CompletionChoice?) {
+        perform(TaskChange(completed: completed, completionChoice: choice), on: id)
+        if completed { slideAway(id) } else { slidingSince[id] = nil }
+    }
+
+    /// The row shows its checkmark, slides out (TaskListView), then the list closes up.
+    private func slideAway(_ id: TaskID) {
         slidingSince[id] = .now
         Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(Self.slideMilliseconds))
@@ -273,6 +303,8 @@ final class TaskStore {
         write.change.completionChoice = choice
         write.state = .saving
         pending[id] = write
+        // Chosen: now it can leave the list.
+        if write.change.completed == true { slideAway(id) }
         Task { await send(id) }
     }
 

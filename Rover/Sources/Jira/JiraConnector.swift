@@ -198,6 +198,12 @@ final class JiraConnector: SourceConnector {
 
     // MARK: - Status
 
+    func completionChoices(for item: TaskItem) async throws -> [CompletionChoice]? {
+        let response = try await request("GET", "/rest/api/3/issue/\(item.id.itemID)/transitions",
+                                         query: [URLQueryItem(name: "expand", value: "transitions.fields")]).json()
+        return Self.transitionChoices(response, completing: true).choices
+    }
+
     func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) {
         let response = try await request("GET", "/rest/api/3/issue/\(item.id.itemID)/transitions",
                                          query: [URLQueryItem(name: "expand", value: "transitions.fields")]).json()
