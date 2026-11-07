@@ -34,7 +34,7 @@ protocol SourceConnector: AnyObject {
 
     /// The ways to complete the item, asked before completing so Rover can ask you first
     /// when there's more than one (Jira). Nil means just complete it.
-    func completionChoices(for item: TaskItem) async throws -> [CompletionChoice]?
+    func completionChoices(for item: TaskItem) async throws -> CompletionOptions?
     /// Statuses the item can move to now (Jira); empty when the source has none.
     func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String])
     /// The item's comments, or nil when the source has none (only Jira does).
@@ -53,7 +53,7 @@ extension SourceConnector {
     func people(matching query: String, for item: TaskItem) async throws -> [Person] { [] }
     func currentPerson() async -> Person? { nil }
     func automaticChanges() async -> [TaskID: TaskChange] { [:] }
-    func completionChoices(for item: TaskItem) async throws -> [CompletionChoice]? { nil }
+    func completionChoices(for item: TaskItem) async throws -> CompletionOptions? { nil }
     func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) { ([], []) }
     func comments(for item: TaskItem) async throws -> CommentThread? { nil }
     func addComment(_ text: String, internal isInternal: Bool, to item: TaskItem) async throws {

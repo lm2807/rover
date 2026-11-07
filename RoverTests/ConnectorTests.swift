@@ -105,7 +105,7 @@ struct JiraTests {
         ]]
         let (choices, blocked) = JiraConnector.transitionChoices(response, completing: true)
         #expect(choices.isEmpty)
-        #expect(blocked == ["Root cause"])
+        #expect(blocked == ["Done (needs Root cause)"])
     }
 
     @Test func queryWrapsTheFilter() {

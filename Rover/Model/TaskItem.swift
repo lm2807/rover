@@ -185,6 +185,13 @@ nonisolated struct CommentThread: Hashable, Sendable {
     var hasCustomers: Bool
 }
 
+/// How an item can be completed right now, as its source says.
+nonisolated struct CompletionOptions: Hashable, Sendable {
+    var choices: [CompletionChoice]
+    /// Ways to finish Rover can't use here, with why ("Resolved (needs Root cause)").
+    var unavailable: [String] = []
+}
+
 nonisolated struct CompletionChoice: Codable, Hashable, Sendable, Identifiable {
     var id: String
     /// "Done", or "Done · Won't Do" when a resolution comes with it.

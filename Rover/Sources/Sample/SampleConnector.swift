@@ -92,9 +92,12 @@ final class SampleConnector: SourceConnector {
                                                                 markdown: Markdown.escape(text), isInternal: isDesk && isInternal))
     }
 
-    func completionChoices(for item: TaskItem) async throws -> [CompletionChoice]? {
+    /// Ways to finish Rover can't use, by item title (tests and screenshots).
+    var unavailable: [String: [String]] = [:]
+
+    func completionChoices(for item: TaskItem) async throws -> CompletionOptions? {
         try await Task.sleep(for: delay)
-        return choices[item.title]
+        return CompletionOptions(choices: choices[item.title] ?? [], unavailable: unavailable[item.title] ?? [])
     }
 
     func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) {
@@ -197,6 +200,7 @@ enum SampleData {
                 TaskComment(id: "c2", author: "Sam Okafor", created: ago(5), markdown: "Two are in the IT closet. Still waiting on the one shipped from Denver.", isInternal: true),
             ]
         }
+        jiraSource.unavailable["Write the runbook for an identity provider outage"] = ["Resolved (needs Root cause)"]
         jiraSource.choices["Write the runbook for an identity provider outage"] = [
             CompletionChoice(id: "31", label: "Done · Done", detail: "10000"),
             CompletionChoice(id: "31", label: "Done · Won't Do", detail: "10001"),

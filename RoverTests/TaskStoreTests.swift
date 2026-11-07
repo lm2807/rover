@@ -202,6 +202,22 @@ struct TaskStoreTests {
         #expect(store.pending[id] == nil)
     }
 
+    @Test func aLoneUnusualFinishIsAskedNotDone() async {
+        // The only usable way is "Cancel"; "Done" needs a field Rover can't fill. Rover must ask, not cancel.
+        source.choices["Rotate certificates"] = [CompletionChoice(id: "51", label: "Mark as canceled → Canceled")]
+        source.unavailable["Rotate certificates"] = ["Done (needs Root cause)"]
+        store.setCompleted(id, true)
+        await settle()
+        guard case .needsChoice = store.pending[id]?.state else {
+            Issue.record("expected to be asked, got \(String(describing: store.pending[id]?.state))")
+            return
+        }
+        #expect(source.writes.isEmpty)
+        #expect(store.completionNotes[id] == ["Done (needs Root cause)"])
+        store.discard(id)
+        #expect(store.completionNotes[id] == nil)
+    }
+
     @Test func multipleWaysToCompleteAskTheUser() async {
         let choices = [CompletionChoice(id: "31", label: "Done · Done", detail: "1"),
                        CompletionChoice(id: "31", label: "Done · Won't Do", detail: "2")]

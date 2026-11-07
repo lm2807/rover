@@ -98,6 +98,7 @@ struct CompletionButton: View {
 /// Saving / not saved / conflict / changed elsewhere, in words with an icon.
 struct SyncStateView: View {
     @Environment(TaskStore.self) private var store
+    @Environment(\.openURL) private var openURL
     let task: DisplayTask
 
     var body: some View {
@@ -129,20 +130,33 @@ struct SyncStateView: View {
                     Button("Use \(source)'s") { store.useTheirs(task.id) }
                 }
             case .needsChoice(let choices):
+                let unavailable = store.completionNotes[task.id] ?? []
+                let from = task.base.status.map { "From “\($0)”, \(source)" } ?? source
                 stateBox(icon: "arrow.triangle.turn.up.right.circle", tint: Theme.signal, title: "Choose how to finish",
-                         message: "\(source) offers more than one way. Pick one:") {
+                         message: (choices.count == 1 ? "\(from) offers one way to finish." : "\(from) offers these ways to finish.")
+                            + (unavailable.isEmpty ? "" : " Not available in Rover: \(ListFormatter.localizedString(byJoining: unavailable)), so use Open in \(source) for that.")) {
                     if choices.count <= 4 {
                         // A few ways (Done, Won't Do…): one click each.
                         ForEach(choices, id: \.self) { choice in
                             Button(choice.label) { store.choose(choice, for: task.id) }
                         }
                     } else {
+                        // Many: one menu, grouped by transition so "Mark as canceled → Canceled" reads once.
                         Menu("Choose…") {
-                            ForEach(choices, id: \.self) { choice in
-                                Button(choice.label) { store.choose(choice, for: task.id) }
+                            ForEach(Self.groups(choices), id: \.title) { group in
+                                Section(group.title) {
+                                    ForEach(group.choices, id: \.self) { choice in
+                                        Button(group.choices.count > 1 ? Self.resolution(of: choice) : choice.label) {
+                                            store.choose(choice, for: task.id)
+                                        }
+                                    }
+                                }
                             }
                         }
                         .fixedSize()
+                    }
+                    if !unavailable.isEmpty, let url = task.item.openURL {
+                        Button("Open in \(source)") { openURL(url) }
                     }
                     Button("Cancel") { store.discard(task.id) }
                 }
@@ -152,6 +166,23 @@ struct SyncStateView: View {
                 .scaledFont(.caption)
                 .foregroundStyle(.secondary)
         }
+    }
+
+    /// Choices grouped by their transition ("Mark as canceled → Canceled"), resolutions inside.
+    static func groups(_ choices: [CompletionChoice]) -> [(title: String, choices: [CompletionChoice])] {
+        var order: [String] = []
+        var groups: [String: [CompletionChoice]] = [:]
+        for choice in choices {
+            let title = choice.label.components(separatedBy: " · ").first ?? choice.label
+            if groups[title] == nil { order.append(title) }
+            groups[title, default: []].append(choice)
+        }
+        return order.map { ($0, groups[$0] ?? []) }
+    }
+
+    static func resolution(of choice: CompletionChoice) -> String {
+        let parts = choice.label.components(separatedBy: " · ")
+        return parts.count > 1 ? parts.dropFirst().joined(separator: " · ") : choice.label
     }
 
     private func stateBox<Actions: View>(icon: String, tint: Color, title: String, message: String,

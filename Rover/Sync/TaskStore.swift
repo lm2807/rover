@@ -167,6 +167,8 @@ final class TaskStore {
     /// a token so undoing during the check makes its answer moot.
     private var completionChecks: [TaskID: UUID] = [:]
     var checkingCompletion: Set<TaskID> { Set(completionChecks.keys) }
+    /// Why some ways to finish aren't offered, shown with the choices (not saved: it's asked again next time).
+    private(set) var completionNotes: [TaskID: [String]] = [:]
 
     func setCompleted(_ id: TaskID, _ completed: Bool, choice: CompletionChoice? = nil) {
         if !completed, completionChecks.removeValue(forKey: id) != nil { return }   // undone before anything was sent
@@ -180,15 +182,18 @@ final class TaskStore {
         let token = UUID()
         completionChecks[id] = token
         Task {
-            let choices = try? await connector.completionChoices(for: task.base)
+            let options = try? await connector.completionChoices(for: task.base)
             guard completionChecks[id] == token else { return }
             completionChecks[id] = nil
-            if let choices, choices.count > 1 {
-                pending[id] = PendingWrite(id: id, base: task.base, change: TaskChange(completed: true), state: .needsChoice(choices))
+            // Ask when there's more than one way, or when the one way isn't the usual one
+            // because the others need fields Rover can't fill (so it never cancels by surprise).
+            if let options, options.choices.count > 1 || (options.choices.count == 1 && !options.unavailable.isEmpty) {
+                pending[id] = PendingWrite(id: id, base: task.base, change: TaskChange(completed: true), state: .needsChoice(options.choices))
+                completionNotes[id] = options.unavailable.isEmpty ? nil : options.unavailable
                 save()
             } else {
                 // One way (or the source can't say now): go ahead; a problem comes back with its message.
-                finishCompleting(id, true, choice: choices?.first)
+                finishCompleting(id, true, choice: options?.choices.first)
             }
         }
     }
@@ -277,6 +282,7 @@ final class TaskStore {
         guard !inFlight.contains(id) else { return }
         pending[id] = nil
         slidingSince[id] = nil
+        completionNotes[id] = nil
         save()
     }
 
@@ -303,6 +309,7 @@ final class TaskStore {
         write.change.completionChoice = choice
         write.state = .saving
         pending[id] = write
+        completionNotes[id] = nil
         // Chosen: now it can leave the list.
         if write.change.completed == true { slideAway(id) }
         Task { await send(id) }

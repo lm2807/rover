@@ -198,10 +198,11 @@ final class JiraConnector: SourceConnector {
 
     // MARK: - Status
 
-    func completionChoices(for item: TaskItem) async throws -> [CompletionChoice]? {
+    func completionChoices(for item: TaskItem) async throws -> CompletionOptions? {
         let response = try await request("GET", "/rest/api/3/issue/\(item.id.itemID)/transitions",
                                          query: [URLQueryItem(name: "expand", value: "transitions.fields")]).json()
-        return Self.transitionChoices(response, completing: true).choices
+        let (choices, blocked) = Self.transitionChoices(response, completing: true)
+        return CompletionOptions(choices: choices, unavailable: blocked)
     }
 
     func statusChoices(for item: TaskItem) async throws -> (choices: [StatusChoice], blocked: [String]) {
@@ -379,7 +380,7 @@ final class JiraConnector: SourceConnector {
         if choices.count > 1 { throw SourceError.needsChoice(choices) }
         let verb = completing ? "complete" : "reopen"
         if !blocked.isEmpty {
-            throw SourceError.unsupported("To \(verb) \(key), Jira needs fields Rover can't fill (\(ListFormatter.localizedString(byJoining: blocked))). Open it in Jira to finish.")
+            throw SourceError.unsupported("To \(verb) \(key), Jira needs fields Rover can't fill: \(ListFormatter.localizedString(byJoining: blocked)). Open it in Jira to finish.")
         }
         let target = completing ? "a Done status" : "an open status"
         throw SourceError.unsupported("\(key)'s workflow has no transition to \(target) that you can use. Open it in Jira to change it.")
@@ -412,7 +413,7 @@ final class JiraConnector: SourceConnector {
                 }
             }
             if !missing.isEmpty {
-                blocked += missing
+                blocked.append("\(toName ?? name) (needs \(ListFormatter.localizedString(byJoining: missing.sorted())))")
             } else if let resolutions {
                 for resolution in resolutions {
                     guard let resolutionID = resolution.string("id") else { continue }
