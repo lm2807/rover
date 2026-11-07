@@ -222,6 +222,28 @@ nonisolated struct CreateForm: Hashable, Sendable {
     var blockers: [String] = []
     /// A short note about what Rover will set for you ("Assigned to you").
     var note: String?
+    /// Pick-one fields the source takes, such as a Jira project's "Effort" dropdown.
+    var choices: [CreateChoice] = []
+
+    /// The required choices left unpicked, by name.
+    func missingChoices(in picked: [String: String]) -> [String] {
+        choices.filter { $0.required && picked[$0.id] == nil }.map(\.name)
+    }
+}
+
+/// A pick-one field offered when creating. A required one blocks creating until it's picked.
+nonisolated struct CreateChoice: Hashable, Sendable, Identifiable {
+    var id: String
+    var name: String
+    var required: Bool
+    var options: [Option]
+    /// What the source picks when nothing is sent.
+    var defaultID: String?
+
+    struct Option: Hashable, Sendable, Identifiable {
+        var id: String
+        var name: String
+    }
 }
 
 nonisolated struct NewTask: Hashable, Sendable {
@@ -232,4 +254,6 @@ nonisolated struct NewTask: Hashable, Sendable {
     var messageURL: URL?
     /// Slack user IDs to assign, when the List has an assignee column.
     var assigneeIDs: [String] = []
+    /// Picked options by `CreateChoice` ID.
+    var choices: [String: String] = [:]
 }

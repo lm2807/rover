@@ -108,6 +108,24 @@ struct JiraTests {
         #expect(blocked == ["Done (needs Root cause)"])
     }
 
+    @Test func singleSelectFieldsBecomeCreateChoices() throws {
+        let effort: [String: Any] = [
+            "fieldId": "customfield_10234", "name": "Effort (IT)", "required": false,
+            "schema": ["type": "option", "custom": "com.atlassian.jira.plugin.system.customfieldtypes:select"],
+            "allowedValues": [["id": "1", "value": "Small"], ["id": "2", "value": "Large"],
+                              ["id": "3", "value": "Retired", "disabled": true]],
+            "defaultValue": ["id": "2", "value": "Large"],
+        ]
+        let choice = try #require(JiraConnector.choice(effort, id: "customfield_10234"))
+        #expect(choice.name == "Effort (IT)")
+        #expect(choice.options.map(\.name) == ["Small", "Large"])
+        #expect(choice.defaultID == "2")
+        #expect(!choice.required)
+
+        let labels: [String: Any] = ["fieldId": "labels", "schema": ["type": "array", "items": "string"]]
+        #expect(JiraConnector.choice(labels, id: "labels") == nil)
+    }
+
     @Test func queryWrapsTheFilter() {
         let query = JiraConnector.query(for: "project = PLAT ORDER BY priority DESC")
         #expect(query == "(project = PLAT) AND (statusCategory != Done OR statusCategoryChangedDate >= -14d) ORDER BY updated DESC")

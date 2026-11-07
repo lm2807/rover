@@ -464,6 +464,7 @@ final class JiraConnector: SourceConnector {
     private struct CreateFields {
         var ids: Set<String>
         var blockers: [String]
+        var choices: [CreateChoice]
     }
 
     /// Fields Rover fills itself; anything else required (without a default) blocks creating from Rover.
@@ -474,6 +475,7 @@ final class JiraConnector: SourceConnector {
         if let cached = createForms[cacheKey] { return cached }
         var ids: Set<String> = []
         var blockers: [String] = []
+        var choices: [CreateChoice] = []
         var start = 0
         while true {
             let response = try await request("GET", "/rest/api/3/issue/createmeta/\(project)/issuetypes/\(type)", query: [
@@ -484,16 +486,31 @@ final class JiraConnector: SourceConnector {
             for field in fields {
                 guard let id = field.string("fieldId") ?? field.string("key") else { continue }
                 ids.insert(id)
-                if field.bool("required") == true, field.bool("hasDefaultValue") != true, !Self.handledFields.contains(id) {
+                if let choice = Self.choice(field, id: id), !Self.handledFields.contains(id) {
+                    choices.append(choice)
+                } else if field.bool("required") == true, field.bool("hasDefaultValue") != true, !Self.handledFields.contains(id) {
                     blockers.append(field.string("name") ?? id)
                 }
             }
             start += fields.count
             if fields.isEmpty || response.bool("isLast") ?? true { break }
         }
-        let result = CreateFields(ids: ids, blockers: blockers)
+        let result = CreateFields(ids: ids, blockers: blockers, choices: choices)
         createForms[cacheKey] = result
         return result
+    }
+
+    /// A single-select field ("option" in Jira's schema, like a custom "Effort" dropdown), which Rover can fill.
+    nonisolated static func choice(_ field: [String: Any], id: String) -> CreateChoice? {
+        guard (field["schema"] as? [String: Any])?["type"] as? String == "option" else { return nil }
+        let options = field.array("allowedValues").compactMap { value -> CreateChoice.Option? in
+            guard let id = value.string("id"), let name = value.string("value"), value.bool("disabled") != true else { return nil }
+            return CreateChoice.Option(id: id, name: name)
+        }
+        guard !options.isEmpty else { return nil }
+        let defaultID = (field["defaultValue"] as? [String: Any])?.string("id")
+        return CreateChoice(id: id, name: field.string("name") ?? id, required: field.bool("required") == true,
+                            options: options, defaultID: options.contains { $0.id == defaultID } ? defaultID : nil)
     }
 
     func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
@@ -507,7 +524,8 @@ final class JiraConnector: SourceConnector {
         return CreateForm(
             supportsDue: fields.ids.contains("duedate"),
             blockers: blockers,
-            note: assigns ? "Assigned to you." : "Jira won't let Rover assign it to you, so it may not show in Rover after the next refresh."
+            note: assigns ? "Assigned to you." : "Jira won't let Rover assign it to you, so it may not show in Rover after the next refresh.",
+            choices: fields.choices
         )
     }
 
@@ -521,6 +539,11 @@ final class JiraConnector: SourceConnector {
         ]
         if let due = task.due, form.ids.contains("duedate") { fields["duedate"] = due.day.iso }
         if let accountID, form.ids.contains("assignee") { fields["assignee"] = ["accountId": accountID] }
+        for choice in form.choices {
+            if let optionID = task.choices[choice.id], choice.options.contains(where: { $0.id == optionID }) {
+                fields[choice.id] = ["id": optionID]
+            }
+        }
         let created = try await request("POST", "/rest/api/3/issue", json: ["fields": fields]).json()
         guard let id = created.string("id"), let item = try await fetch(TaskID(source: .jira, itemID: id)) else {
             throw SourceError.server("Jira created the issue but Rover couldn't load it. Refresh to see it.")

@@ -14,6 +14,8 @@ struct CreateTaskSheet: View {
     @State private var kinds: [CreateTarget.Kind] = []
     @State private var kindID: String?
     @State private var form: CreateForm?
+    /// Picked options by `CreateChoice` ID.
+    @State private var choices: [String: String] = [:]
     @State private var title = ""
     @State private var hasDue = false
     @State private var dueDate = Date.now
@@ -51,6 +53,12 @@ struct CreateTaskSheet: View {
                     if !kinds.isEmpty {
                         Picker("Issue type", selection: $kindID) {
                             ForEach(kinds) { Text($0.name).tag(Optional($0.id)) }
+                        }
+                    }
+                    ForEach(form?.choices ?? []) { choice in
+                        Picker(choice.name, selection: Binding(get: { choices[choice.id] }, set: { choices[choice.id] = $0 })) {
+                            Text(choice.required ? "Choose…" : "None").tag(String?.none)
+                            ForEach(choice.options) { Text($0.name).tag(Optional($0.id)) }
                         }
                     }
                 }
@@ -142,6 +150,7 @@ struct CreateTaskSheet: View {
 
     private var canCreate: Bool {
         !creating && target != nil && form != nil && form?.blockers.isEmpty == true
+            && form?.missingChoices(in: choices).isEmpty == true
             && !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (messageLink.isEmpty || SlackMessageLink(messageLink) != nil)
     }
@@ -179,6 +188,9 @@ struct CreateTaskSheet: View {
         guard let target, let connector = store.connector(for: target.source) else { return }
         do {
             form = try await connector.createForm(for: target, kindID: kindID)
+            choices = Dictionary(uniqueKeysWithValues: (form?.choices ?? []).compactMap { choice in
+                choice.defaultID.map { (choice.id, $0) }
+            })
             error = nil
             if form?.supportsDueTime != true { hasTime = false }
         } catch {
@@ -212,7 +224,7 @@ struct CreateTaskSheet: View {
             ? Due(day: CalendarDay(dueDate), time: hasTime && form?.supportsDueTime == true ? dueDate : nil) : nil
         let message = form?.supportsMessageLink == true ? SlackMessageLink(messageLink)?.url : nil
         let task = NewTask(target: target, kindID: kindID, title: title.trimmingCharacters(in: .whitespacesAndNewlines),
-                           due: due, messageURL: message)
+                           due: due, messageURL: message, choices: choices)
         do {
             let item = try await store.create(task)
             let defaults = UserDefaults.standard

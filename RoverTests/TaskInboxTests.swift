@@ -72,6 +72,26 @@ struct TaskInboxTests {
         #expect(store.tasks.contains { $0.item.title == "Fix the printer" })
     }
 
+    @Test @MainActor func offersAndChecksDropdowns() async throws {
+        let store = TaskStore(connectors: SampleData.connectors(), persistence: nil)
+        await store.refresh()
+        let inbox = TaskInbox(store: store, port: Self.port)
+        let target = try #require(try await store.connector(for: .jira)?.createTargets().first?.id)
+
+        let (status, json) = await inbox.respond(to: try Self.request(Self.tinycast("GET", "/v1/form?source=jira&target=\(target)")))
+        #expect(status == 200)
+        let choices = try #require((json as? [String: Any])?["choices"] as? [[String: Any]])
+        #expect(choices.first?["name"] as? String == "Effort")
+
+        let stale = #"{"source":"jira","target":"\#(target)","title":"Fix it","choices":{"customfield_effort":"xl"}}"#
+        let (refused, _) = await inbox.respond(to: try Self.request(Self.tinycast("POST", "/v1/tasks", body: stale)))
+        #expect(refused == 422)
+
+        let picked = #"{"source":"jira","target":"\#(target)","title":"Fix it","choices":{"customfield_effort":"m"}}"#
+        let (created, _) = await inbox.respond(to: try Self.request(Self.tinycast("POST", "/v1/tasks", body: picked)))
+        #expect(created == 201)
+    }
+
     @Test @MainActor func refusesAnEmptyTitleAndStrangers() async throws {
         let inbox = TaskInbox(store: TaskStore(connectors: SampleData.connectors(), persistence: nil), port: Self.port)
         let empty = #"{"source":"jira","target":"x","title":"  "}"#

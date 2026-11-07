@@ -43,6 +43,9 @@ export default function AddRoverTask(props) {
   const [title, setTitle] = useState(props.launchContext?.title ?? props.fallbackText ?? "");
   const [titleError, setTitleError] = useState();
   const [saving, setSaving] = useState(false);
+  // The target's dropdowns (Jira's "Effort (IT)"), by "service/target", and what's picked in each.
+  const [forms, setForms] = useState({});
+  const [picked, setPicked] = useState({});
 
   async function load() {
     setProblem(undefined);
@@ -68,16 +71,42 @@ export default function AddRoverTask(props) {
 
   const source = sources?.find((candidate) => candidate.id === service);
   const target = chosen[service];
+  const formKey = `${service}/${target}`;
+  const form = forms[formKey];
+
+  useEffect(() => {
+    if (!source?.targets?.length || !target || forms[formKey]) return;
+    rover(`/v1/form?source=${encodeURIComponent(service)}&target=${encodeURIComponent(target)}`)
+      .then(({ choices }) => {
+        setForms((current) => ({ ...current, [formKey]: { choices } }));
+        setPicked((current) => {
+          const next = { ...current };
+          for (const choice of choices) if (!(choice.id in next)) next[choice.id] = choice.default ?? "";
+          return next;
+        });
+      })
+      .catch((error) => setForms((current) => ({ ...current, [formKey]: { choices: [], error: error.message } })));
+  }, [formKey, source]);
+
+  const choices = form?.choices ?? [];
 
   async function submit() {
     if (!title.trim()) return setTitleError("Type what the task is");
     if (!source || !target) return;
+    if (form?.error) return showToast({ style: Toast.Style.Failure, title: "Not added", message: form.error });
+    const missing = choices.filter((choice) => choice.required && !picked[choice.id]).map((choice) => choice.name);
+    if (missing.length) return showToast({ style: Toast.Style.Failure, title: `Choose ${missing.join(" and ")}` });
     setSaving(true);
     const toast = await showToast({ style: Toast.Style.Animated, title: `Adding to ${source.name}…` });
     try {
       const created = await rover("/v1/tasks", {
         method: "POST",
-        body: JSON.stringify({ source: service, target, title }),
+        body: JSON.stringify({
+          source: service,
+          target,
+          title,
+          choices: Object.fromEntries(choices.filter((choice) => picked[choice.id]).map((choice) => [choice.id, picked[choice.id]])),
+        }),
       });
       toast.hide();
       await showHUD(`Added to ${created.service}${created.reference ? ` · ${created.reference}` : ""}`);
@@ -92,7 +121,7 @@ export default function AddRoverTask(props) {
 
   return (
     <Form
-      isLoading={sources === undefined || saving}
+      isLoading={sources === undefined || saving || (!!source?.targets?.length && !!target && !form)}
       actions={
         <ActionPanel>
           <Action.SubmitForm title="Add Task" icon={Icon.Plus} onSubmit={submit} />
@@ -130,6 +159,20 @@ export default function AddRoverTask(props) {
           ))}
         </Form.Dropdown>
       ) : null}
+      {choices.map((choice) => (
+        <Form.Dropdown
+          key={`${formKey}/${choice.id}`}
+          id={choice.id}
+          title={choice.name}
+          value={picked[choice.id] ?? ""}
+          onChange={(value) => setPicked((current) => ({ ...current, [choice.id]: value }))}
+        >
+          <Form.Dropdown.Item value="" title={choice.required ? "Choose…" : "None"} />
+          {choice.options.map((option) => (
+            <Form.Dropdown.Item key={option.id} value={option.id} title={option.name} />
+          ))}
+        </Form.Dropdown>
+      ))}
       {problem ? (
         <Form.Description
           title="Rover"
@@ -137,6 +180,8 @@ export default function AddRoverTask(props) {
         />
       ) : source && !source.targets?.length ? (
         <Form.Description title={source.name} text={source.error ?? `There's nowhere Rover can create a task in ${source.name}.`} />
+      ) : form?.error ? (
+        <Form.Description title={source.name} text={form.error} />
       ) : null}
     </Form>
   );

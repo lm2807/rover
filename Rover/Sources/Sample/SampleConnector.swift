@@ -121,13 +121,18 @@ final class SampleConnector: SourceConnector {
         return automatic
     }
 
+    static let effort = CreateChoice(id: "customfield_effort", name: "Effort", required: false, options: [
+        .init(id: "s", name: "Small"), .init(id: "m", name: "Medium"), .init(id: "l", name: "Large"),
+    ])
+
     func createKinds(for target: CreateTarget) async throws -> [CreateTarget.Kind] {
         kind == .jira ? [.init(id: "task", name: "Task"), .init(id: "bug", name: "Bug")] : []
     }
 
     func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
         CreateForm(supportsDue: true, supportsDueTime: kind == .reminders, supportsMessageLink: kind == .slack,
-                   note: kind == .jira ? "Assigned to you." : nil)
+                   note: kind == .jira ? "Assigned to you." : nil,
+                   choices: kind == .jira ? [Self.effort] : [])
     }
 
     func create(_ task: NewTask) async throws -> TaskItem {
