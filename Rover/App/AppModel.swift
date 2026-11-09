@@ -128,6 +128,7 @@ final class AppModel {
         window.textScale = { [ui] in ui.textScale }
         #endif
         reminders?.onChange = { [weak self] in self?.remindersChanged() }
+        if !isSample { RoverServices.appStore = store }
         if let view = LaunchOptions.view { ui.view = view }
 
         pathMonitor.pathUpdateHandler = { [weak self] path in

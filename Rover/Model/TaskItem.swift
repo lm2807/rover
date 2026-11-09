@@ -256,4 +256,13 @@ nonisolated struct NewTask: Hashable, Sendable {
     var assigneeIDs: [String] = []
     /// Picked options by `CreateChoice` ID.
     var choices: [String: String] = [:]
+    /// Text for the description or notes, where the source has one (from the share sheet).
+    var notes: String?
+    /// A link to keep with the task (a shared web page): in the description or the reminder's URL.
+    var link: URL?
+
+    /// Notes and link together, for sources that only have a description.
+    var description: String? {
+        [notes, link?.absoluteString].compactMap { $0 }.joined(separator: "\n\n").nonEmpty
+    }
 }

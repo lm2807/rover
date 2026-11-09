@@ -550,6 +550,7 @@ final class JiraConnector: SourceConnector {
             "summary": task.title,
         ]
         if let due = task.due, form.ids.contains("duedate") { fields["duedate"] = due.day.iso }
+        if let text = task.description, form.ids.contains("description") { fields["description"] = Self.document(text) }
         if let accountID, form.ids.contains("assignee") { fields["assignee"] = ["accountId": accountID] }
         for choice in form.choices {
             if let optionID = task.choices[choice.id], choice.options.contains(where: { $0.id == optionID }) {

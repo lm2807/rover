@@ -96,52 +96,28 @@ final class TaskInbox {
         return sources
     }
 
-    private struct Prepared {
-        var kind: SourceKind
-        var target: CreateTarget
-        var kindID: String?
-        var form: CreateForm
+    private var creator: TaskCreator {
+        let store = store
+        return TaskCreator(connectors: SourceKind.allCases.compactMap { store.connector(for: $0) }) { try await store.create($0) }
     }
 
-    /// The same steps as the New Task sheet: the remembered or "Task" issue type, and no
-    /// create when the source needs fields Rover can't fill. Fails with the answer to send.
-    private func prepare(source: String, target targetID: String) async -> Result<Prepared, Failure> {
-        guard let kind = SourceKind(rawValue: source) else {
-            return .failure(Failure(400, "Rover needs a source, a target and a title."))
+    private static func answer(_ failure: TaskCreator.Failure) -> (Int, Any) {
+        let status = switch failure.kind {
+        case .badRequest: 400
+        case .refused: 422
+        case .transient: 503
         }
-        guard let connector = store.connector(for: kind), connector.connection.isUsable else {
-            return .failure(Failure(422, "\(kind.fullName) isn't connected in Rover."))
-        }
-        do {
-            guard let target = try await connector.createTargets().first(where: { $0.id == targetID }) else {
-                return .failure(Failure(422, "Rover can't create in that \(kind.containerNoun) anymore."))
-            }
-            let kinds = try await connector.createKinds(for: target)
-            let kindID = CreateDefaults.kindID(in: kinds, for: target)
-            let form = try await connector.createForm(for: target, kindID: kindID)
-            guard form.blockers.isEmpty else { return .failure(Failure(422, form.blockers.joined(separator: " "))) }
-            return .success(Prepared(kind: kind, target: target, kindID: kindID, form: form))
-        } catch {
-            return .failure(Failure(error, kind: kind))
-        }
+        return (status, ["error": failure.message])
     }
 
-    private struct Failure: Error {
-        var status: Int
-        var message: String
-        init(_ status: Int, _ message: String) { self.status = status; self.message = message }
-        init(_ error: Error, kind: SourceKind, creating: Bool = false) {
-            let problem = SourceError.from(error, source: kind)
-            let lead = creating ? "\(kind.name) didn't create it. " : ""
-            self.init(problem.isTransient ? 503 : 422, lead + problem.localizedDescription)
-        }
-        var answer: (Int, Any) { (status, ["error": message]) }
+    private static func failure(_ error: Error) -> TaskCreator.Failure {
+        error as? TaskCreator.Failure ?? TaskCreator.Failure(kind: .refused, message: error.localizedDescription)
     }
 
     private func form(source: String, target: String) async -> (Int, Any) {
-        switch await prepare(source: source, target: target) {
-        case .failure(let failure): return failure.answer
-        case .success(let prepared):
+        guard let kind = SourceKind(rawValue: source) else { return (400, ["error": "Rover needs a source and a target."]) }
+        do {
+            let prepared = try await creator.prepare(source: kind, targetID: target)
             let choices: [[String: Any]] = prepared.form.choices.map { choice in
                 var entry: [String: Any] = ["id": choice.id, "name": choice.name, "required": choice.required,
                                             "options": choice.options.map { ["id": $0.id, "name": $0.name] }]
@@ -149,6 +125,8 @@ final class TaskInbox {
                 return entry
             }
             return (200, ["choices": choices])
+        } catch {
+            return Self.answer(Self.failure(error))
         }
     }
 
@@ -160,37 +138,19 @@ final class TaskInbox {
     }
 
     private func create(_ body: Data) async -> (Int, Any) {
-        guard let request = try? JSONDecoder().decode(NewTaskBody.self, from: body) else {
+        guard let request = try? JSONDecoder().decode(NewTaskBody.self, from: body),
+              let kind = SourceKind(rawValue: request.source) else {
             return (400, ["error": "Rover needs a source, a target and a title."])
         }
-        let title = request.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty else { return (400, ["error": "Type a title first."]) }
-        let prepared: Prepared
-        switch await prepare(source: request.source, target: request.target) {
-        case .failure(let failure): return failure.answer
-        case .success(let value): prepared = value
-        }
-        var picked: [String: String] = [:]
-        for (fieldID, optionID) in request.choices ?? [:] where !optionID.isEmpty {
-            guard let choice = prepared.form.choices.first(where: { $0.id == fieldID }) else { continue }
-            guard choice.options.contains(where: { $0.id == optionID }) else {
-                return (422, ["error": "That isn't one of the \(choice.name) options anymore. Reload and pick again."])
-            }
-            picked[fieldID] = optionID
-        }
-        let missing = prepared.form.missingChoices(in: picked)
-        guard missing.isEmpty else {
-            return (422, ["error": "Choose \(ListFormatter.localizedString(byJoining: missing)) first."])
-        }
         do {
-            let item = try await store.create(NewTask(target: prepared.target, kindID: prepared.kindID, title: title,
-                                                      choices: picked))
-            var created: [String: Any] = ["title": item.title, "service": prepared.kind.name, "place": prepared.target.name]
+            let (item, prepared) = try await creator.create(title: request.title, source: kind, targetID: request.target,
+                                                            choices: request.choices ?? [:])
+            var created: [String: Any] = ["title": item.title, "service": kind.name, "place": prepared.target.name]
             created["reference"] = item.reference
             created["url"] = item.openURL?.absoluteString
             return (201, created)
         } catch {
-            return Failure(error, kind: prepared.kind, creating: true).answer
+            return Self.answer(Self.failure(error))
         }
     }
 }

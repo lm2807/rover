@@ -35,10 +35,10 @@ final class CloudSettings {
     static let keys: Set<String> = [
         "jira.site", "jira.email", "jira.accountID", "jira.displayName", "jira.filter", "jira.hiddenTypes",
         "slack.workspace", "slack.user", "slack.userID", "slack.lists", "slack.autoAssign", "slack.knownItems",
-        "create.lastSource", "quickAdd.source", "quickAdd.target",
+        "create.lastSource", "quickAdd.source",
     ]
     /// Families of settings, such as the last project used per source.
-    static let prefixes = ["create.lastTarget.", "create.lastKind."]
+    static let prefixes = ["create.lastTarget.", "create.lastKind.", "quickAdd.target."]
 
     static func isSynced(_ key: String) -> Bool {
         keys.contains(key) || prefixes.contains { key.hasPrefix($0) }

@@ -205,6 +205,8 @@ final class RemindersConnector: SourceConnector {
         reminder.calendar = calendar
         reminder.title = task.title
         reminder.dueDateComponents = task.due.map(Self.components(for:))
+        reminder.notes = task.notes
+        reminder.url = task.link
         do {
             try store.save(reminder, commit: true)
         } catch {

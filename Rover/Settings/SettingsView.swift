@@ -655,6 +655,7 @@ struct GeneralSettings: View {
                 Text("Also in View › Bigger Text (⌘=) and Smaller Text (⌘−). ⌘0 goes back to the default.")
                     .scaledFont(.caption).foregroundStyle(.secondary)
             }
+            QuickAddSection()
             Section("Window") {
                 Toggle("Keep Rover on top of other windows", isOn: $window.keepOnTop)
                 Text("Narrow windows show the portrait panel; widen the window (or choose View › Horizontal Layout) for the sidebar and detail layout. Rover remembers each size.")
