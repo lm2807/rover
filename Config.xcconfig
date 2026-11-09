@@ -2,5 +2,7 @@
 // Local.xcconfig (gitignored) and set yours there.
 DEVELOPMENT_TEAM = 697LXDJ4N3
 ROVER_BUNDLE_PREFIX = com.danberman
+// The Worker that answers Slack's "Add to Rover" shortcut (worker/, deployed with `npm run deploy`).
+ROVER_SLACK_WORKER = rover-slack.danberman.workers.dev
 
 #include? "Local.xcconfig"

@@ -1,0 +1,12 @@
+{
+  "name": "rover-slack",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "deploy": "wrangler deploy",
+    "test": "node --test test/*.test.js"
+  },
+  "devDependencies": {
+    "wrangler": "4.42.0"
+  }
+}

@@ -29,8 +29,6 @@ final class SlackConnector: SourceConnector {
     private var knownItems: [String: Set<String>]
     /// New, unassigned items from the last fetch, waiting for `automaticChanges`.
     private var newUnassigned: [TaskID] = []
-    /// Called after Disconnect, so the message shortcut stops too.
-    var onDisconnect: (() -> Void)?
     private(set) var lists: [SlackListRef]
     /// Lists that couldn't be read on the last refresh, by ID.
     private(set) var listErrors: [String: String] = [:]
@@ -155,7 +153,6 @@ final class SlackConnector: SourceConnector {
         directoryCache = nil
         listErrors = [:]
         for key in ["slack.workspace", "slack.user", "slack.userID", "slack.lists", "slack.knownItems"] { defaults.removeObject(forKey: key) }
-        onDisconnect?()
     }
 
     private func saveLists() {

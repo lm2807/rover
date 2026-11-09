@@ -238,18 +238,11 @@ struct SlackTests {
         #expect(!unclear.cells(title: "Hi", assignees: ["U123"]).contains { $0["user"] != nil })
     }
 
-    @Test func shortcutFallsBackToABuiltLink() {
-        let plain = SlackShortcutListener.fallbackLink(domain: "acme", channel: "C1", ts: "1700000000.123456", threadTS: nil)
-        #expect(plain?.absoluteString == "https://acme.slack.com/archives/C1/p1700000000123456")
-        let reply = SlackShortcutListener.fallbackLink(domain: "acme", channel: "C1", ts: "1700000000.123456", threadTS: "1699999999.000100")
-        #expect(SlackMessageLink(reply?.absoluteString ?? "")?.threadTS == "1699999999.000100")
-        #expect(SlackShortcutListener.fallbackLink(domain: nil, channel: "C1", ts: "1.2", threadTS: nil) == nil)
-    }
-
     @Test func manifestDeclaresTheShortcut() {
         let manifest = SlackSettings.manifest
         #expect(manifest.contains("callback_id: rover_add_to_list"))
-        #expect(manifest.contains("socket_mode_enabled: true"))
+        #expect(manifest.contains("socket_mode_enabled: false"))
+        #expect(manifest.contains("request_url: https://rover-slack.danberman.workers.dev/slack/interactivity"))
         #expect(manifest.contains("- commands"))
     }
 

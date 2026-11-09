@@ -1,0 +1,9 @@
+# Rover's "Add to Rover" Slack message shortcut, always on (see README › Slack › Add to Rover).
+# Secrets (wrangler secret put): SLACK_SIGNING_SECRET, SLACK_USER_TOKEN.
+name = "rover-slack"
+main = "src/index.js"
+compatibility_date = "2026-10-01"
+
+[vars]
+# The Slack List new items go to ("Rover Tasks").
+LIST_ID = "F0SAMPLE02"

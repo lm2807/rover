@@ -44,8 +44,7 @@ targets:
           - Views/TaskListView.swift
           - Sync/TaskInbox.swift
           - Sync/LocalHTTP.swift
-          - Sources/Slack/SlackShortcutListener.swift
-      # The Mac's window, menus, Tinycast endpoint and Slack message shortcut (Socket Mode needs Rover open).
+      # The Mac's window, menus and Tinycast endpoint.
       - path: Rover/App/RoverApp.swift
         destinationFilters: [macOS]
       - path: Rover/App/WindowController.swift
@@ -59,8 +58,6 @@ targets:
       - path: Rover/Sync/TaskInbox.swift
         destinationFilters: [macOS]
       - path: Rover/Sync/LocalHTTP.swift
-        destinationFilters: [macOS]
-      - path: Rover/Sources/Slack/SlackShortcutListener.swift
         destinationFilters: [macOS]
       # The iPhone's app shell.
       - path: Rover/iOS
@@ -95,7 +92,6 @@ targets:
         excludes: [Info.plist, "*.entitlements"]
       - path: Rover/Model
       - path: Rover/Sources
-        excludes: [Slack/SlackShortcutListener.swift]
       - path: Rover/Sync
         excludes: [TaskInbox.swift, LocalHTTP.swift]
       - path: Rover/Theme/Theme.swift
@@ -119,7 +115,6 @@ targets:
         excludes: [Info.plist, "*.entitlements"]
       - path: Rover/Model
       - path: Rover/Sources
-        excludes: [Slack/SlackShortcutListener.swift]
       - path: Rover/Sync
         excludes: [TaskInbox.swift, LocalHTTP.swift]
       - path: Rover/Theme/Theme.swift

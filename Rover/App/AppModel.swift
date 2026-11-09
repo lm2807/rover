@@ -71,8 +71,6 @@ final class AppModel {
     let slack: SlackConnector?
     let reminders: RemindersConnector?
     #if os(macOS)
-    /// The "Add to Rover" message shortcut in Slack, heard while Rover is open.
-    let slackShortcut: SlackShortcutListener?
     /// Where Tinycast's "Add Rover Task" sends new tasks, while Rover is open.
     let inbox: TaskInbox?
     let window = WindowController()
@@ -103,9 +101,6 @@ final class AppModel {
             jira = nil
             slack = nil
             reminders = nil
-            #if os(macOS)
-            slackShortcut = nil
-            #endif
         } else {
             isSample = false
             let jira = JiraConnector()
@@ -115,11 +110,10 @@ final class AppModel {
             self.slack = slack
             self.reminders = reminders
             store = TaskStore(connectors: [jira, slack, reminders], persistence: Persistence(url: Persistence.defaultURL))
-            #if os(macOS)
-            let shortcut = SlackShortcutListener(slack: slack, store: store)
-            slackShortcut = shortcut
-            slack.onDisconnect = { [weak shortcut] in shortcut?.turnOff() }
-            #endif
+            // The message shortcut moved from Socket Mode on the Mac to the rover-slack Worker;
+            // its app-level token and List choice aren't used anymore.
+            Keychain.delete("slack-app-token")
+            UserDefaults.rover.removeObject(forKey: "slack.shortcutList")
         }
         #if os(macOS)
         let port = LaunchOptions.apiPort ?? (isSample ? nil : LocalHTTP.defaultPort)
@@ -143,7 +137,6 @@ final class AppModel {
             cloud.start()
         }
         #if os(macOS)
-        slackShortcut?.start()
         inbox?.start()
         #endif
         Task {

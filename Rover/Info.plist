@@ -8,5 +8,8 @@
 	<!-- The app group the iPhone app shares settings and its local copy through; empty on the Mac. See AppGroup. -->
 	<key>RoverAppGroup</key>
 	<string>$(ROVER_APP_GROUP)</string>
+	<!-- Where Slack's "Add to Rover" shortcut is answered (Config.xcconfig). See SlackSettings.manifest. -->
+	<key>RoverSlackWorker</key>
+	<string>$(ROVER_SLACK_WORKER)</string>
 </dict>
 </plist>
