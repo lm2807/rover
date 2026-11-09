@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<!-- Text, a link, or a web page (Safari, Slack's Share message, Mail…). -->
+			<key>NSExtensionActivationRule</key>
+			<dict>
+				<key>NSExtensionActivationSupportsText</key>
+				<true/>
+				<key>NSExtensionActivationSupportsWebURLWithMaxCount</key>
+				<integer>1</integer>
+				<key>NSExtensionActivationSupportsWebPageWithMaxCount</key>
+				<integer>1</integer>
+			</dict>
+		</dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
+	</dict>
+	<!-- The same Keychain and app group as the app, so it uses the app's connections (see Keychain, AppGroup). -->
+	<key>RoverKeychainGroup</key>
+	<string>$(DEVELOPMENT_TEAM).$(ROVER_BUNDLE_PREFIX).rover.shared</string>
+	<key>RoverAppGroup</key>
+	<string>group.$(ROVER_BUNDLE_PREFIX).rover</string>
+</dict>
+</plist>

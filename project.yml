@@ -30,6 +30,8 @@ targets:
     dependencies:
       - target: RoverWidget
         destinationFilters: [iOS]
+      - target: RoverShare
+        destinationFilters: [iOS]
     sources:
       - path: Rover
         excludes:
@@ -107,6 +109,30 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: RoverWidget/RoverWidget.entitlements
+
+  # "Rover" in the share sheet: shared text or a link becomes a task (see ShareForm).
+  RoverShare:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - path: RoverShare
+        excludes: [Info.plist, "*.entitlements"]
+      - path: Rover/Model
+      - path: Rover/Sources
+        excludes: [Slack/SlackShortcutListener.swift]
+      - path: Rover/Sync
+        excludes: [TaskInbox.swift, LocalHTTP.swift]
+      - path: Rover/Theme/Theme.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover.share
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: RoverShare/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Rover
+        INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: "Rover adds the task to the Reminders list you choose."
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: RoverShare/RoverShare.entitlements
 
   RoverTests:
     type: bundle.unit-test
