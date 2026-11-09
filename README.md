@@ -2,7 +2,7 @@
 
 *Your tasks, wherever they live.*
 
-Rover is a personal task list for macOS that gathers actionable items from **Jira**, **Slack Lists** and **Apple Reminders**. Each service stays the source of truth: when you complete, edit or create a task in Rover, Rover saves it in that service, and only shows it as saved once the service confirms.
+Rover is a personal task list for macOS and iPhone that gathers actionable items from **Jira**, **Slack Lists** and **Apple Reminders**. Each service stays the source of truth: when you complete, edit or create a task in Rover, Rover saves it in that service, and only shows it as saved once the service confirms.
 
 The main window is a narrow portrait panel. Widen it past 720 pt (or choose View › Horizontal Layout, ⌥⌘2) for a sidebar + list + detail layout with the same tasks and actions. Window › Keep on Top (⌥⌘T) floats it above other windows. In the horizontal layout, the toolbar's sidebar button (or View › Hide Sidebar, ⌃⌘S) hides the sidebar; its view and source choices then move into the list header.
 
@@ -14,8 +14,8 @@ The main window is a narrow portrait panel. Widen it past 720 pt (or choose View
 |---|---|
 | What counts as a Slack task? | **Slack List items only.** See [Slack](#slack) below. |
 | Mac panel behavior | A normal resizable window (default 380×860) with an optional Keep on Top. Size is remembered per layout. |
-| iOS | **Mac first; iOS later.** Code outside `App/`, `Views/` and `Settings/` avoids AppKit, so an iOS destination can be added. |
-| Backend / sync | **Local only.** No Rover server. Each source is read directly from the Mac. |
+| iOS | **Mac first, then iPhone (2026-11-09).** One app target for both; connections sync through iCloud. See [iPhone](#iphone). |
+| Backend / sync | **Local only.** No Rover server. Each device reads the sources directly; only connection settings and tokens sync, through iCloud. |
 | Jira | **Jira Cloud** (`*.atlassian.net`), email + API token. |
 
 ## Sources
@@ -53,6 +53,18 @@ Details:
 - Connect asks macOS for Reminders access. macOS only offers full access for reminders. Lists can be hidden in Settings, and read-only lists can't be changed from Rover.
 - Changes made in Reminders appear right away (EventKit change notifications).
 - Disconnect stops Rover reading Reminders. The macOS permission stays until you turn it off in System Settings › Privacy & Security › Reminders (Settings links there).
+
+## iPhone
+
+The same app target builds for the iPhone (`scripts/sim.sh -sampleData` runs it in the simulator, `scripts/install-iphone.sh` installs it on the phone). Shell files for one platform are filtered in `project.yml`; the iPhone's are in `Rover/iOS/`.
+
+- **Connections sync through iCloud.** Tokens are in iCloud Keychain in the shared access group `…rover.shared` (`Keychain`; the Mac's old login-Keychain items are copied over and then removed). Connection settings, the last-used projects and Quick Add sync through iCloud key-value storage (`CloudSettings`): iCloud's copy wins when both have one, and Disconnect removes it everywhere. Reminders doesn't sync: each device uses its own lists.
+- **Layout:** a native list (swipe right to complete, left to edit; pull to refresh; search), a screen per task with the Mac's detail view, the New Task and Edit sheets in an iPhone layout, and Settings with the same connection pages. Text follows Dynamic Type.
+- **Due Today widget** (`RoverWidget/`): overdue and due-today tasks on the Home and Lock Screens. It shows the newer of the app's copy and its own fetch (every 30 minutes and just after midnight), and keeps its own file (`widget.json`) so it never writes over the app's unsaved changes. The circle completes a task the way the app does; when Jira wants a choice, it says so and tapping the task opens Rover (`rover://task/<source>/<id>`).
+- **Share sheet** (`RoverShare/`): shared text or a link becomes a task. The link goes into the Jira description, the reminder's URL, or a Slack List's message column (Slack message links only).
+- **Siri:** "Add a task in Rover" (also "Add a Rover task", "New Rover task", "Add a Jira task in Rover"…). Siri asks what the task is and adds it where **Settings › Quick Add** points (Jira's IT project unless changed), then says the new key. It's an App Intent (`AddTaskIntent`), so it's in Shortcuts on the Mac too.
+- **Not on iPhone:** the Slack message shortcut (Socket Mode needs Rover open) and the Tinycast endpoint.
+- The extensions compile the app's `Model`, `Sources` and `Sync` folders in (no framework); `TaskCreator` is the one create path for Tinycast, Siri and the share sheet.
 
 ## Adding tasks from Tinycast
 
