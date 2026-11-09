@@ -365,3 +365,22 @@ struct DueShortcutTests {
         #expect(options(8) == ["Today 8", "Tomorrow 9"])                                    // Sunday: Monday is tomorrow
     }
 }
+
+@Suite("Window after sleep")
+struct WindowRestoreTests {
+    private let right = NSRect(x: 2560, y: 0, width: 1280, height: 1415)
+    private let screen = NSRect(x: 2560, y: 0, width: 2560, height: 1415)
+
+    @Test func putsBackTheChosenFrameOnceItFits() {
+        let squeezed = NSRect(x: 2560, y: 80, width: 1280, height: 1335)
+        #expect(WindowController.restoredFrame(chosen: right, current: squeezed, screens: [screen]) == right)
+    }
+
+    @Test func waitsWhileTheScreenIsMissingOrHasTheDock() {
+        let squeezed = NSRect(x: 2560, y: 80, width: 1280, height: 1335)
+        let withDock = NSRect(x: 2560, y: 80, width: 2560, height: 1335)
+        #expect(WindowController.restoredFrame(chosen: right, current: squeezed, screens: [withDock]) == nil)
+        #expect(WindowController.restoredFrame(chosen: right, current: squeezed, screens: []) == nil)
+        #expect(WindowController.restoredFrame(chosen: right, current: right, screens: [screen]) == nil)
+    }
+}
