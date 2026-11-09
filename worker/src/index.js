@@ -13,6 +13,17 @@ export default {
       return new Response(ready ? "Rover's Slack shortcut is ready.\n" : "Rover's Slack shortcut is missing its secrets.\n",
         { status: ready ? 200 : 503 });
     }
+    // Whether the token works and can read the List; says only yes or Slack's error code.
+    if (request.method === "GET" && url.pathname === "/check") {
+      const result = {};
+      for (const [name, call] of [
+        ["token", () => slack(env, "auth.test", {})],
+        ["list", () => slack(env, "slackLists.items.list", { list_id: env.LIST_ID, limit: 1, include_list: true }, { json: true })],
+      ]) {
+        result[name] = await call().then(() => "ok", (error) => error.code ?? "error");
+      }
+      return Response.json(result, { status: result.token === "ok" && result.list === "ok" ? 200 : 503 });
+    }
     if (request.method !== "POST" || url.pathname !== "/slack/interactivity") return new Response("Not found", { status: 404 });
 
     const body = await request.text();
