@@ -58,6 +58,10 @@ nonisolated struct TaskID: Hashable, Codable, Sendable, CustomStringConvertible 
     var description: String { "\(source.rawValue):\(itemID)" }
 }
 
+extension TaskID: Identifiable {
+    nonisolated var id: String { description }
+}
+
 /// Whether a source supports an action on an item, and why not.
 nonisolated enum Support: Codable, Hashable, Sendable {
     case yes

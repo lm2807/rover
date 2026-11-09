@@ -15,7 +15,7 @@ final class SlackShortcutListener {
         case failed(String)
     }
 
-    static let callbackID = "rover_add_to_list"
+    static let callbackID = SlackSettings.shortcutCallbackID
     private static let tokenAccount = "slack-app-token"
 
     private(set) var state: State = .off

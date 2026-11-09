@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Connection settings shared with Rover on the Mac (see CloudSettings). -->
+	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
+	<string>$(TeamIdentifierPrefix)$(ROVER_BUNDLE_PREFIX).rover</string>
+	<!-- Tokens in iCloud Keychain, shared with the Mac and with the widget and share extension (see Keychain). -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(ROVER_BUNDLE_PREFIX).rover.shared</string>
+	</array>
+	<!-- Settings and the local copy, shared with the widget, share extension and Siri (see AppGroup). -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(ROVER_BUNDLE_PREFIX).rover</string>
+	</array>
+</dict>
+</plist>

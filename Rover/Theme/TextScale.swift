@@ -12,6 +12,9 @@ enum TextScale {
     /// the list between them keeps its room.
     static func widthFactor(_ scale: CGFloat) -> CGFloat { min(max(scale, 1), 1.4) }
 
+    /// iPhone body text (17 pt) over the Mac's (13 pt), for sizes given in Mac points.
+    static let phoneFactor: CGFloat = 17.0 / 13.0
+
     static func label(_ index: Int) -> String {
         "\(Int((steps[index] * 100).rounded()))%"
     }
@@ -38,12 +41,24 @@ extension EnvironmentValues {
 
 private struct ScaledFont: ViewModifier {
     @Environment(\.textScale) private var scale
+    /// iPhone: Dynamic Type grows fixed sizes along with the text styles.
+    @ScaledMetric(relativeTo: .body) private var dynamic: CGFloat = 1
+    var style: Font.TextStyle?
     var size: CGFloat
     var weight: Font.Weight?
     var design: Font.Design?
 
     func body(content: Content) -> some View {
+        #if os(macOS)
         content.font(.system(size: (size * scale).rounded(), weight: weight, design: design))
+        #else
+        // The iPhone's own text styles, which follow Settings › Display & Brightness › Text Size.
+        if let style {
+            content.font(.system(style, design: design, weight: weight))
+        } else {
+            content.font(.system(size: (size * TextScale.phoneFactor * dynamic).rounded(), weight: weight, design: design))
+        }
+        #endif
     }
 }
 
@@ -62,10 +77,15 @@ private struct TextScaleRoot: ViewModifier {
     var scale: CGFloat
 
     func body(content: Content) -> some View {
+        #if os(macOS)
         content
             .environment(\.textScale, scale)
             .font(.system(size: (13 * scale).rounded()))
             .controlSize(scale >= 1.3 ? .large : scale < 1 ? .small : .regular)
+        #else
+        // Dynamic Type sizes text on iPhone; spacing tuned in Mac points grows to match.
+        content.environment(\.textScale, TextScale.phoneFactor)
+        #endif
     }
 }
 
@@ -93,12 +113,12 @@ extension ButtonStyle where Self == ScaledButtonStyle {
 extension View {
     /// A text style (headline, body, caption…) at the user's text size.
     func scaledFont(_ style: Font.TextStyle, weight: Font.Weight? = nil, design: Font.Design? = nil) -> some View {
-        modifier(ScaledFont(size: TextScale.baseSize(style), weight: style == .headline ? (weight ?? .bold) : weight, design: design))
+        modifier(ScaledFont(style: style, size: TextScale.baseSize(style), weight: style == .headline ? (weight ?? .bold) : weight, design: design))
     }
 
     /// A fixed point size at the user's text size (for icons sized like text).
     func scaledFont(size: CGFloat, weight: Font.Weight? = nil) -> some View {
-        modifier(ScaledFont(size: size, weight: weight, design: nil))
+        modifier(ScaledFont(style: nil, size: size, weight: weight, design: nil))
     }
 
     /// A fixed width that grows with larger text so labels don't truncate.

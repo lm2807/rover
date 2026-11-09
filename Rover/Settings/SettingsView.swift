@@ -1,5 +1,6 @@
 import SwiftUI
 
+#if os(macOS)
 struct SettingsView: View {
     @Environment(AppModel.self) private var app
     @State private var tab = LaunchOptions.settingsTab ?? "jira"
@@ -15,6 +16,7 @@ struct SettingsView: View {
         .frame(minHeight: 460)
     }
 }
+#endif
 
 /// Status, last sync and problems for one source, plus Disconnect with a plain explanation.
 struct ConnectionHeader: View {
@@ -202,7 +204,7 @@ struct JiraTypesSection: View {
                             .scaledFont(.caption).foregroundStyle(.secondary).monospacedDigit()
                     }
                 }
-                .toggleStyle(.checkbox)
+                .toggleStyle(.checkboxOnMac)
             }
         } header: {
             HStack {
@@ -213,7 +215,7 @@ struct JiraTypesSection: View {
                 Button("Select None") { setHidden(true, names) }
                     .disabled(shown == 0)
             }
-            .buttonStyle(.link)
+            .buttonStyle(.linkOnMac)
             .scaledFont(.callout)
         } footer: {
             Text("The types in your filter's results, with how many of each. Rover hides unchecked types and doesn't change them in Jira. A type that's new to Rover shows up checked.")
@@ -225,6 +227,8 @@ struct JiraTypesSection: View {
 // MARK: - Slack
 
 struct SlackSettings: View {
+    /// The message shortcut's ID in the app manifest (the Mac listens for it; see SlackShortcutListener).
+    static let shortcutCallbackID = "rover_add_to_list"
     @Environment(AppModel.self) private var app
     @Environment(TaskStore.self) private var store
     @Environment(\.openURL) private var openURL
@@ -256,8 +260,7 @@ struct SlackSettings: View {
                             Text("1. Create a Slack app from Rover's manifest (it asks only for Lists and message-reading permissions).")
                             HStack {
                                 Button(copied ? "Copied" : "Copy Manifest") {
-                                    NSPasteboard.general.clearContents()
-                                    NSPasteboard.general.setString(Self.manifest, forType: .string)
+                                    Clipboard.copy(Self.manifest)
                                     copied = true
                                 }
                                 Button("Open Slack Apps…") { openURL(URL(string: "https://api.slack.com/apps?new_app=1")!) }
@@ -333,14 +336,20 @@ struct SlackSettings: View {
                             .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
 
+                    #if os(macOS)
                     if let shortcut = app.slackShortcut, !slack.lists.isEmpty {
                         SlackShortcutSection(shortcut: shortcut, lists: slack.lists)
                     }
+                    #endif
                 }
             }
             .formStyle(.grouped)
         } else {
+            #if os(macOS)
             SampleSlackSettings()
+            #else
+            SampleNote()
+            #endif
         }
     }
 
@@ -383,7 +392,7 @@ struct SlackSettings: View {
       shortcuts:
         - name: Add to Rover
           type: message
-          callback_id: \(SlackShortcutListener.callbackID)
+          callback_id: \(SlackSettings.shortcutCallbackID)
           description: Add this message to your Rover Slack List, assigned to you
     oauth_config:
       scopes:
@@ -406,6 +415,7 @@ struct SlackSettings: View {
     """
 }
 
+#if os(macOS)
 /// Sets up the "Add to Rover" message shortcut: Socket Mode needs an app-level token.
 struct SlackShortcutSection: View {
     @Bindable var shortcut: SlackShortcutListener
@@ -439,8 +449,7 @@ struct SlackShortcutSection: View {
                     Text("1. In your Rover Slack app, open App Manifest, replace it with Rover's new manifest, and save.")
                     HStack {
                         Button(copied ? "Copied" : "Copy Manifest") {
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(SlackSettings.manifest, forType: .string)
+                            Clipboard.copy(SlackSettings.manifest)
                             copied = true
                         }
                         Button("Open Slack Apps…") { openURL(URL(string: "https://api.slack.com/apps")!) }
@@ -499,6 +508,7 @@ struct SlackShortcutSection: View {
         }
     }
 }
+#endif
 
 // MARK: - Reminders
 
@@ -526,7 +536,7 @@ struct ReminderListsSection: View {
                             if !list.isWritable { Text("Read-only").scaledFont(.caption).foregroundStyle(.secondary) }
                         }
                     }
-                    .toggleStyle(.checkbox)
+                    .toggleStyle(.checkboxOnMac)
                 }
             }
         } header: {
@@ -538,7 +548,7 @@ struct ReminderListsSection: View {
                 Button("Select None") { setIncluded(false, lists.map(\.id)) }
                     .disabled(shown == 0)
             }
-            .buttonStyle(.link)
+            .buttonStyle(.linkOnMac)
             .scaledFont(.callout)
         } footer: {
             Text("\(shown) of \(lists.count) lists sync. Rover hides unchecked lists and doesn't change them. New lists you make in Reminders are checked automatically.")
@@ -609,6 +619,7 @@ struct RemindersSettings: View {
 
 // MARK: - General
 
+#if os(macOS)
 struct GeneralSettings: View {
     @Environment(AppModel.self) private var app
 
@@ -650,13 +661,14 @@ struct GeneralSettings: View {
                     .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             Section("Your data") {
-                Text("Rover keeps a copy of your tasks on this Mac so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Tokens are in your Keychain. Nothing is sent anywhere except to Jira and Slack themselves.")
+                Text("Rover keeps a copy of your tasks on this Mac so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Tokens are in iCloud Keychain and connection settings in iCloud, so Rover on your iPhone uses the same connections; both are end-to-end encrypted or private to your Apple Account. Nothing else is sent anywhere except to Jira and Slack themselves.")
                     .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
             }
         }
         .formStyle(.grouped)
     }
 }
+#endif
 
 /// Made-up issue types so the type checkboxes can be seen with -sampleData.
 private struct SampleJiraTypes: View {
@@ -674,6 +686,7 @@ private struct SampleJiraTypes: View {
     }
 }
 
+#if os(macOS)
 /// The shortcut setup with a made-up List, so it can be seen with -sampleData.
 private struct SampleSlackSettings: View {
     @Environment(TaskStore.self) private var store
@@ -693,6 +706,7 @@ private struct SampleSlackSettings: View {
         }
     }
 }
+#endif
 
 /// Made-up lists so the list picker can be tried with -sampleData.
 private struct SampleReminderLists: View {

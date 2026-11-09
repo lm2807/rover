@@ -23,13 +23,22 @@ struct EditTaskSheet: View {
     @State private var statusMessage: String?
     @State private var loadingStatuses = false
 
+    private var task: DisplayTask? { store.task(id) }
+    private var caps: Capabilities { capabilities ?? task?.item.capabilities ?? .all }
+    private var kindName: String { id.source == .jira ? "Issue" : id.source == .slack ? "List Item" : "Reminder" }
+
     var body: some View {
-        let task = store.task(id)
+        layout.task { await load(task) }
+    }
+
+    #if os(macOS)
+    private var layout: some View {
+        let task = task
         let source = id.source
-        VStack(alignment: .leading, spacing: 16) {
+        return VStack(alignment: .leading, spacing: 16) {
             HStack(spacing: 8) {
                 SourceBadge(source: source)
-                Text("Edit \(source == .jira ? "Issue" : source == .slack ? "List Item" : "Reminder")")
+                Text("Edit \(kindName)")
                     .scaledFont(.headline)
                 Spacer()
                 if capabilities == nil { ProgressView().controlSize(.small) }
@@ -39,52 +48,13 @@ struct EditTaskSheet: View {
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
 
-            let caps = capabilities ?? task?.item.capabilities ?? .all
             Form {
-                if source == .jira { statusSection(task?.item) }
-                Section {
-                    TextField("Title", text: $title, axis: .vertical)
-                        .lineLimit(1...4)
-                        .disabled(!caps.editTitle.isSupported)
-                    reason(caps.editTitle)
-                }
-                Section {
-                    Toggle("Due date", isOn: $hasDue)
-                        .disabled(!caps.editDue.isSupported)
-                    if hasDue {
-                        DatePicker("Date", selection: $dueDate, displayedComponents: hasTime ? [.date, .hourAndMinute] : .date)
-                            .disabled(!caps.editDue.isSupported)
-                        if caps.dueTime {
-                            Toggle("Time", isOn: $hasTime).disabled(!caps.editDue.isSupported)
-                        }
-                    }
-                    reason(caps.editDue)
-                }
-                if let original = task?.item.assignees {
-                    AssigneeField(source: source, original: original, selection: $assignee, touched: $assigneeTouched,
-                                  me: me, support: caps.editAssignee) { query in
-                        guard let task, let connector = store.connector(for: source) else { return [] }
-                        return try await connector.people(matching: query, for: task.item)
-                    }
-                }
+                fields
             }
             .formStyle(.grouped)
             .frame(minHeight: (task?.item.assignees == nil ? 220 : 430) + (source == .jira ? 90 : 0))
 
-            if leavesJiraFilter {
-                Label("Your Jira filter shows issues assigned to you, so this one will leave Rover once Jira saves it.",
-                      systemImage: "info.circle")
-                    .scaledFont(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
-            if let checkError {
-                Label(checkError, systemImage: "exclamationmark.triangle")
-                    .scaledFont(.caption)
-                    .foregroundStyle(Theme.warning)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            notes
 
             HStack {
                 Spacer()
@@ -97,7 +67,82 @@ struct EditTaskSheet: View {
         }
         .padding(20)
         .scaledFrame(width: 380)
-        .task { await load(task) }
+    }
+    #else
+    private var layout: some View {
+        NavigationStack {
+            Form {
+                fields
+                Section {
+                    notes
+                } footer: {
+                    Text(saveTarget(task?.item))
+                }
+            }
+            .navigationTitle("Edit \(kindName)")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save(task) }
+                        .disabled(task == nil || title.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+                if capabilities == nil { ToolbarItem(placement: .principal) { ProgressView() } }
+            }
+        }
+    }
+    #endif
+
+    @ViewBuilder
+    private var fields: some View {
+        let task = task
+        let source = id.source
+        let caps = caps
+        if source == .jira { statusSection(task?.item) }
+        Section {
+            TextField("Title", text: $title, axis: .vertical)
+                .lineLimit(1...4)
+                .disabled(!caps.editTitle.isSupported)
+            reason(caps.editTitle)
+        }
+        Section {
+            Toggle("Due date", isOn: $hasDue)
+                .disabled(!caps.editDue.isSupported)
+            if hasDue {
+                DatePicker("Date", selection: $dueDate, displayedComponents: hasTime ? [.date, .hourAndMinute] : .date)
+                    .disabled(!caps.editDue.isSupported)
+                if caps.dueTime {
+                    Toggle("Time", isOn: $hasTime).disabled(!caps.editDue.isSupported)
+                }
+            }
+            reason(caps.editDue)
+        }
+        if let original = task?.item.assignees {
+            AssigneeField(source: source, original: original, selection: $assignee, touched: $assigneeTouched,
+                          me: me, support: caps.editAssignee) { query in
+                guard let task, let connector = store.connector(for: source) else { return [] }
+                return try await connector.people(matching: query, for: task.item)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var notes: some View {
+        if leavesJiraFilter {
+            Label("Your Jira filter shows issues assigned to you, so this one will leave Rover once Jira saves it.",
+                  systemImage: "info.circle")
+                .scaledFont(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
+        if let checkError {
+            Label(checkError, systemImage: "exclamationmark.triangle")
+                .scaledFont(.caption)
+                .foregroundStyle(Theme.warning)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+
     }
 
     @ViewBuilder

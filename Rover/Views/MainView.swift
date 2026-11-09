@@ -66,14 +66,11 @@ struct MainView: View {
             }
         }
         .animation(.snappy, value: ui.toast)
+        .environment(\.showSettings, { openSettings() })
         .task { if LaunchOptions.settings { openSettings() } }
     }
 
     private var hasContent: Bool { !(store.connectedSources.isEmpty && store.tasks.isEmpty) }
-}
-
-extension TaskID: Identifiable {
-    public var id: String { description }
 }
 
 // MARK: - Portrait

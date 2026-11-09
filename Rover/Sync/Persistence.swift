@@ -18,8 +18,9 @@ final class Persistence {
         self.url = url
     }
 
+    /// On iPhone, in the app group, so the widget can show it.
     static var defaultURL: URL {
-        let folder = URL.applicationSupportDirectory.appending(path: "Rover", directoryHint: .isDirectory)
+        let folder = (AppGroup.container ?? URL.applicationSupportDirectory).appending(path: "Rover", directoryHint: .isDirectory)
         return folder.appending(path: "tasks.json")
     }
 

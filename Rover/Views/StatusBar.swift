@@ -3,7 +3,7 @@ import SwiftUI
 /// The bottom line: when Rover last heard from the sources, and anything that needs attention.
 struct StatusBar: View {
     @Environment(TaskStore.self) private var store
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.showSettings) private var openSettings
 
     var body: some View {
         HStack(spacing: 6) {
@@ -69,7 +69,7 @@ struct StatusBar: View {
 
 /// First run: nothing connected yet.
 struct WelcomeView: View {
-    @Environment(\.openSettings) private var openSettings
+    @Environment(\.showSettings) private var openSettings
 
     var body: some View {
         VStack(spacing: 16) {

@@ -2,6 +2,7 @@ name: Rover
 options:
   deploymentTarget:
     macOS: "26.0"
+    iOS: "26.0"
   createIntermediateGroups: true
   xcodeVersion: "27.1"
 
@@ -21,28 +22,64 @@ settings:
     ENABLE_HARDENED_RUNTIME: YES
 
 targets:
-  # Mac first (the user's choice); the code outside App/ and Views/ avoids AppKit
-  # so an iOS destination can be added later.
+  # One app for the Mac and iPhone (same bundle ID, so iCloud sync and the Keychain group are
+  # shared). Shell files for one platform are filtered below; everything else is shared.
   Rover:
     type: application
-    supportedDestinations: [macOS]
+    supportedDestinations: [macOS, iOS]
     sources:
       - path: Rover
-        excludes: [Info.plist]
+        excludes:
+          - Info.plist
+          - iOS
+          - App/RoverApp.swift
+          - App/WindowController.swift
+          - App/RoverCommands.swift
+          - Views/MainView.swift
+          - Views/TaskListView.swift
+          - Sync/TaskInbox.swift
+          - Sync/LocalHTTP.swift
+          - Sources/Slack/SlackShortcutListener.swift
+      # The Mac's window, menus, Tinycast endpoint and Slack message shortcut (Socket Mode needs Rover open).
+      - path: Rover/App/RoverApp.swift
+        destinationFilters: [macOS]
+      - path: Rover/App/WindowController.swift
+        destinationFilters: [macOS]
+      - path: Rover/App/RoverCommands.swift
+        destinationFilters: [macOS]
+      - path: Rover/Views/MainView.swift
+        destinationFilters: [macOS]
+      - path: Rover/Views/TaskListView.swift
+        destinationFilters: [macOS]
+      - path: Rover/Sync/TaskInbox.swift
+        destinationFilters: [macOS]
+      - path: Rover/Sync/LocalHTTP.swift
+        destinationFilters: [macOS]
+      - path: Rover/Sources/Slack/SlackShortcutListener.swift
+        destinationFilters: [macOS]
+      # The iPhone's app shell.
+      - path: Rover/iOS
+        destinationFilters: [iOS]
+        excludes: ["*.entitlements"]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_FILE: Rover/Info.plist
         ROVER_APP_GROUP: ""
+        "ROVER_APP_GROUP[sdk=iphone*]": group.$(ROVER_BUNDLE_PREFIX).rover
         INFOPLIST_KEY_CFBundleDisplayName: Rover
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
-        # Shown by macOS when Rover asks for Reminders access.
+        # Shown when Rover asks for Reminders access.
         INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: "Rover shows your reminders next to your Jira and Slack tasks, and saves the changes you make back to Reminders."
         INFOPLIST_KEY_NSRemindersUsageDescription: "Rover shows your reminders next to your Jira and Slack tasks, and saves the changes you make back to Reminders."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         CODE_SIGN_STYLE: Automatic
-        CODE_SIGN_ENTITLEMENTS: Rover/Rover.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Rover/Rover.entitlements
+        "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Rover/iOS/Rover-iOS.entitlements
 
   RoverTests:
     type: bundle.unit-test

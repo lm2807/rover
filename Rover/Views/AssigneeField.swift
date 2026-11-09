@@ -31,7 +31,7 @@ struct AssigneeField: View {
                         Button("Unassign") { choose(nil) }
                     }
                 }
-                .buttonStyle(.link)
+                .buttonStyle(.linkOnMac)
             }
             .disabled(!support.isSupported)
 

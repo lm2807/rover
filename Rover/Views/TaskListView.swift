@@ -189,8 +189,7 @@ struct TaskListView: View {
         if let url = item.openURL {
             Button("Open in \(source)") { openURL(url) }
             Button("Copy Link") {
-                NSPasteboard.general.clearContents()
-                NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                Clipboard.copy(url.absoluteString)
             }
         }
         if let message = item.messageURL {

@@ -69,12 +69,14 @@ final class AppModel {
     let ui = UIState()
     let jira: JiraConnector?
     let slack: SlackConnector?
+    let reminders: RemindersConnector?
+    #if os(macOS)
     /// The "Add to Rover" message shortcut in Slack, heard while Rover is open.
     let slackShortcut: SlackShortcutListener?
-    let reminders: RemindersConnector?
     /// Where Tinycast's "Add Rover Task" sends new tasks, while Rover is open.
     let inbox: TaskInbox?
     let window = WindowController()
+    #endif
     let isSample: Bool
     /// Connection settings shared with Rover on your other devices.
     @ObservationIgnored private let cloud = CloudSettings()
@@ -100,8 +102,10 @@ final class AppModel {
             store = TaskStore(connectors: samples, persistence: nil)
             jira = nil
             slack = nil
-            slackShortcut = nil
             reminders = nil
+            #if os(macOS)
+            slackShortcut = nil
+            #endif
         } else {
             isSample = false
             let jira = JiraConnector()
@@ -111,15 +115,19 @@ final class AppModel {
             self.slack = slack
             self.reminders = reminders
             store = TaskStore(connectors: [jira, slack, reminders], persistence: Persistence(url: Persistence.defaultURL))
+            #if os(macOS)
             let shortcut = SlackShortcutListener(slack: slack, store: store)
             slackShortcut = shortcut
             slack.onDisconnect = { [weak shortcut] in shortcut?.turnOff() }
+            #endif
         }
+        #if os(macOS)
         let port = LaunchOptions.apiPort ?? (isSample ? nil : LocalHTTP.defaultPort)
         let store = store
         inbox = port.map { TaskInbox(store: store, port: $0) }
-        reminders?.onChange = { [weak self] in self?.remindersChanged() }
         window.textScale = { [ui] in ui.textScale }
+        #endif
+        reminders?.onChange = { [weak self] in self?.remindersChanged() }
         if let view = LaunchOptions.view { ui.view = view }
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
@@ -133,8 +141,10 @@ final class AppModel {
             cloud.onChange = { [weak self] keys in self?.settingsChangedElsewhere(keys) }
             cloud.start()
         }
+        #if os(macOS)
         slackShortcut?.start()
         inbox?.start()
+        #endif
         Task {
             if LaunchOptions.sampleStates { await seedSampleStates() }
             pickUpTokens()

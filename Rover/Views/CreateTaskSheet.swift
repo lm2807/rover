@@ -32,6 +32,20 @@ struct CreateTaskSheet: View {
     private var target: CreateTarget? { targets.first { $0.id == targetID } }
 
     var body: some View {
+        layout
+        .task {
+            source = preset.flatMap { usableSources.contains($0) ? $0 : nil }
+                ?? UserDefaults.rover.string(forKey: "create.lastSource").flatMap(SourceKind.init(rawValue:)).flatMap { usableSources.contains($0) ? $0 : nil }
+                ?? usableSources.first
+        }
+        .onChange(of: source) { Task { await loadTargets() } }
+        .onChange(of: targetID) { Task { await loadKinds() } }
+        .onChange(of: kindID) { Task { await loadForm() } }
+        .onChange(of: messageLink) { messageStatus = nil }
+    }
+
+    #if os(macOS)
+    private var layout: some View {
         VStack(alignment: .leading, spacing: 14) {
             Text("New Task").scaledFont(.headline)
 
@@ -44,76 +58,11 @@ struct CreateTaskSheet: View {
             .labelsHidden()
 
             Form {
-                Section {
-                    Picker(source.map { $0.containerNoun.capitalized } ?? "Place", selection: $targetID) {
-                        if targets.isEmpty { Text(loading ? "Loading…" : "None available").tag(String?.none) }
-                        ForEach(targets) { Text($0.name).tag(Optional($0.id)) }
-                    }
-                    .disabled(targets.isEmpty)
-                    if !kinds.isEmpty {
-                        Picker("Issue type", selection: $kindID) {
-                            ForEach(kinds) { Text($0.name).tag(Optional($0.id)) }
-                        }
-                    }
-                    ForEach(form?.choices ?? []) { choice in
-                        Picker(choice.name, selection: Binding(get: { choices[choice.id] }, set: { choices[choice.id] = $0 })) {
-                            Text(choice.required ? "Choose…" : "None").tag(String?.none)
-                            ForEach(choice.options) { Text($0.name).tag(Optional($0.id)) }
-                        }
-                    }
-                }
-                Section {
-                    TextField("Title", text: $title, axis: .vertical)
-                        .lineLimit(1...4)
-                    if form?.supportsDue == true {
-                        Toggle("Due date", isOn: $hasDue)
-                        if hasDue {
-                            DatePicker("Date", selection: $dueDate, displayedComponents: hasTime ? [.date, .hourAndMinute] : .date)
-                            if form?.supportsDueTime == true { Toggle("Time", isOn: $hasTime) }
-                        }
-                    } else if form != nil {
-                        Text("\(target?.name ?? "This") doesn't take a due date.")
-                            .scaledFont(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                if source == .slack {
-                    Section {
-                        TextField("Slack message link (optional)", text: $messageLink)
-                            .onSubmit { Task { await useMessage() } }
-                        if let messageStatus {
-                            Text(messageStatus).scaledFont(.caption).foregroundStyle(.secondary)
-                        }
-                    } footer: {
-                        Text(form?.supportsMessageLink == false
-                             ? "This List has no Message or Link column, so Rover can't link the item to a message."
-                             : "In Slack, choose Copy link on a message. The new List item links back to it; the message itself doesn't change.")
-                            .scaledFont(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
+                fields
             }
             .formStyle(.grouped)
 
-            if let form {
-                ForEach(form.blockers, id: \.self) { blocker in
-                    Label(blocker, systemImage: "exclamationmark.triangle")
-                        .scaledFont(.caption).foregroundStyle(Theme.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let note = form.note {
-                    Label(note, systemImage: "info.circle")
-                        .scaledFont(.caption).foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            }
-            if let error {
-                Label(error, systemImage: "xmark.octagon")
-                    .scaledFont(.callout)
-                    .foregroundStyle(Theme.overdue)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityAddTraits(.isStaticText)
-            }
+            messages
 
             HStack {
                 if let source, let target {
@@ -137,15 +86,120 @@ struct CreateTaskSheet: View {
         .padding(20)
         .scaledFrame(width: 420)
         .frame(minHeight: 440)
-        .task {
-            source = preset.flatMap { usableSources.contains($0) ? $0 : nil }
-                ?? UserDefaults.rover.string(forKey: "create.lastSource").flatMap(SourceKind.init(rawValue:)).flatMap { usableSources.contains($0) ? $0 : nil }
-                ?? usableSources.first
+    }
+    #else
+    private var layout: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    Picker("Create in", selection: $source) {
+                        ForEach(usableSources) { source in
+                            Label(source.fullName, systemImage: source.symbol).tag(Optional(source))
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                }
+                .listRowInsets(EdgeInsets())
+                .listRowBackground(Color.clear)
+                fields
+                Section {
+                    messages
+                } footer: {
+                    if let source, let target { Text("Creates in \(source.name) · \(target.name)") }
+                }
+            }
+            .navigationTitle("New Task")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", role: .cancel) { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button {
+                        Task { await create() }
+                    } label: {
+                        if creating { ProgressView() } else { Text(error == nil ? "Create" : "Try Again") }
+                    }
+                    .disabled(!canCreate)
+                }
+            }
         }
-        .onChange(of: source) { Task { await loadTargets() } }
-        .onChange(of: targetID) { Task { await loadKinds() } }
-        .onChange(of: kindID) { Task { await loadForm() } }
-        .onChange(of: messageLink) { messageStatus = nil }
+    }
+    #endif
+
+    @ViewBuilder
+    private var fields: some View {
+        Section {
+            Picker(source.map { $0.containerNoun.capitalized } ?? "Place", selection: $targetID) {
+                if targets.isEmpty { Text(loading ? "Loading…" : "None available").tag(String?.none) }
+                ForEach(targets) { Text($0.name).tag(Optional($0.id)) }
+            }
+            .disabled(targets.isEmpty)
+            if !kinds.isEmpty {
+                Picker("Issue type", selection: $kindID) {
+                    ForEach(kinds) { Text($0.name).tag(Optional($0.id)) }
+                }
+            }
+            ForEach(form?.choices ?? []) { choice in
+                Picker(choice.name, selection: Binding(get: { choices[choice.id] }, set: { choices[choice.id] = $0 })) {
+                    Text(choice.required ? "Choose…" : "None").tag(String?.none)
+                    ForEach(choice.options) { Text($0.name).tag(Optional($0.id)) }
+                }
+            }
+        }
+        Section {
+            TextField("Title", text: $title, axis: .vertical)
+                .lineLimit(1...4)
+            if form?.supportsDue == true {
+                Toggle("Due date", isOn: $hasDue)
+                if hasDue {
+                    DatePicker("Date", selection: $dueDate, displayedComponents: hasTime ? [.date, .hourAndMinute] : .date)
+                    if form?.supportsDueTime == true { Toggle("Time", isOn: $hasTime) }
+                }
+            } else if form != nil {
+                Text("\(target?.name ?? "This") doesn't take a due date.")
+                    .scaledFont(.caption).foregroundStyle(.secondary)
+            }
+        }
+        if source == .slack {
+            Section {
+                TextField("Slack message link (optional)", text: $messageLink)
+                    .onSubmit { Task { await useMessage() } }
+                if let messageStatus {
+                    Text(messageStatus).scaledFont(.caption).foregroundStyle(.secondary)
+                }
+            } footer: {
+                Text(form?.supportsMessageLink == false
+                     ? "This List has no Message or Link column, so Rover can't link the item to a message."
+                     : "In Slack, choose Copy link on a message. The new List item links back to it; the message itself doesn't change.")
+                    .scaledFont(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var messages: some View {
+        if let form {
+            ForEach(form.blockers, id: \.self) { blocker in
+                Label(blocker, systemImage: "exclamationmark.triangle")
+                    .scaledFont(.caption).foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let note = form.note {
+                Label(note, systemImage: "info.circle")
+                    .scaledFont(.caption).foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        if let error {
+            Label(error, systemImage: "xmark.octagon")
+                .scaledFont(.callout)
+                .foregroundStyle(Theme.overdue)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityAddTraits(.isStaticText)
+        }
+
     }
 
     private var canCreate: Bool {
