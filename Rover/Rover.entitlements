@@ -13,5 +13,13 @@
 	<!-- Reminders (EventKit) access; macOS still asks you first. -->
 	<key>com.apple.security.personal-information.calendars</key>
 	<true/>
+	<!-- Connection settings shared with Rover on iPhone (see CloudSettings). -->
+	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
+	<string>$(TeamIdentifierPrefix)$(ROVER_BUNDLE_PREFIX).rover</string>
+	<!-- Tokens in iCloud Keychain, shared with Rover on iPhone (see Keychain). -->
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(ROVER_BUNDLE_PREFIX).rover.shared</string>
+	</array>
 </dict>
 </plist>

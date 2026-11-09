@@ -28,10 +28,13 @@ targets:
     supportedDestinations: [macOS]
     sources:
       - path: Rover
+        excludes: [Info.plist]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: Rover/Info.plist
+        ROVER_APP_GROUP: ""
         INFOPLIST_KEY_CFBundleDisplayName: Rover
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         # Shown by macOS when Rover asks for Reminders access.

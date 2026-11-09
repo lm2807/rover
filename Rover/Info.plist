@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- The Keychain group the tokens live in, shared by the app, its extensions and (through iCloud Keychain) the other device. See Keychain. -->
+	<key>RoverKeychainGroup</key>
+	<string>$(DEVELOPMENT_TEAM).$(ROVER_BUNDLE_PREFIX).rover.shared</string>
+	<!-- The app group the iPhone app shares settings and its local copy through; empty on the Mac. See AppGroup. -->
+	<key>RoverAppGroup</key>
+	<string>$(ROVER_APP_GROUP)</string>
+</dict>
+</plist>

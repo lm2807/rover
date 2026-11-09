@@ -43,7 +43,7 @@ final class SlackConnector: SourceConnector {
     /// Workspace members by ID, read once per session (users:read).
     private var directoryCache: [String: Person]?
 
-    init(defaults: UserDefaults = .standard, http: HTTP = HTTP(), loadToken: Bool = true) {
+    init(defaults: UserDefaults = .rover, http: HTTP = HTTP(), loadToken: Bool = true) {
         self.defaults = defaults
         self.http = http
         workspace = defaults.string(forKey: "slack.workspace")
@@ -53,6 +53,19 @@ final class SlackConnector: SourceConnector {
         knownItems = (defaults.dictionary(forKey: "slack.knownItems") as? [String: [String]] ?? [:]).mapValues(Set.init)
         lists = (defaults.data(forKey: "slack.lists")).flatMap { try? JSONDecoder().decode([SlackListRef].self, from: $0) } ?? []
         token = loadToken ? Keychain.get(Self.tokenAccount) : nil
+    }
+
+    /// Takes settings and the token changed on the other device (through iCloud).
+    func reloadSettings() {
+        workspace = defaults.string(forKey: "slack.workspace")
+        userName = defaults.string(forKey: "slack.user")
+        userID = defaults.string(forKey: "slack.userID")
+        let assign = defaults.object(forKey: "slack.autoAssign") as? Bool ?? true
+        if assign != autoAssignToMe { autoAssignToMe = assign }
+        knownItems = (defaults.dictionary(forKey: "slack.knownItems") as? [String: [String]] ?? [:]).mapValues(Set.init)
+        lists = (defaults.data(forKey: "slack.lists")).flatMap { try? JSONDecoder().decode([SlackListRef].self, from: $0) } ?? []
+        schemas = schemas.filter { id, _ in lists.contains { $0.id == id } }
+        token = workspace == nil && userName == nil ? nil : Keychain.get(Self.tokenAccount)
     }
 
     var connection: ConnectionState {

@@ -22,7 +22,7 @@ final class RemindersConnector: SourceConnector {
     private let defaults: UserDefaults
     @ObservationIgnored private var observer: (any NSObjectProtocol)?
 
-    init(defaults: UserDefaults = .standard) {
+    init(defaults: UserDefaults = .rover) {
         self.defaults = defaults
         enabled = defaults.bool(forKey: "reminders.enabled")
         excludedLists = Set(defaults.stringArray(forKey: "reminders.excluded") ?? [])

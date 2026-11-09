@@ -30,7 +30,7 @@ final class JiraConnector: SourceConnector {
     /// Project type by project ID ("service_desk", "software"…), asked once each.
     private var projectTypes: [String: String] = [:]
 
-    init(defaults: UserDefaults = .standard, http: HTTP = HTTP(), loadToken: Bool = true) {
+    init(defaults: UserDefaults = .rover, http: HTTP = HTTP(), loadToken: Bool = true) {
         self.defaults = defaults
         self.http = http
         site = defaults.string(forKey: "jira.site")
@@ -40,6 +40,18 @@ final class JiraConnector: SourceConnector {
         hiddenTypes = Set(defaults.stringArray(forKey: "jira.hiddenTypes") ?? [])
         typeCounts = defaults.dictionary(forKey: "jira.typeCounts") as? [String: Int] ?? [:]
         token = loadToken ? Keychain.get(Self.tokenAccount) : nil
+    }
+
+    /// Takes settings and the token changed on the other device (through iCloud).
+    func reloadSettings() {
+        let oldSite = site
+        site = defaults.string(forKey: "jira.site")
+        email = defaults.string(forKey: "jira.email")
+        accountID = defaults.string(forKey: "jira.accountID")
+        filter = defaults.string(forKey: "jira.filter") ?? Self.defaultFilter
+        hiddenTypes = Set(defaults.stringArray(forKey: "jira.hiddenTypes") ?? [])
+        token = site == nil ? nil : Keychain.get(Self.tokenAccount)
+        if site != oldSite { createForms = [:]; projectTypes = [:] }
     }
 
     var connection: ConnectionState {

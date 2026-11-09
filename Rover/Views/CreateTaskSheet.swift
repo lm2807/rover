@@ -139,7 +139,7 @@ struct CreateTaskSheet: View {
         .frame(minHeight: 440)
         .task {
             source = preset.flatMap { usableSources.contains($0) ? $0 : nil }
-                ?? UserDefaults.standard.string(forKey: "create.lastSource").flatMap(SourceKind.init(rawValue:)).flatMap { usableSources.contains($0) ? $0 : nil }
+                ?? UserDefaults.rover.string(forKey: "create.lastSource").flatMap(SourceKind.init(rawValue:)).flatMap { usableSources.contains($0) ? $0 : nil }
                 ?? usableSources.first
         }
         .onChange(of: source) { Task { await loadTargets() } }
@@ -162,7 +162,7 @@ struct CreateTaskSheet: View {
         defer { loading = false }
         do {
             targets = try await connector.createTargets()
-            let last = UserDefaults.standard.string(forKey: "create.lastTarget.\(source.rawValue)")
+            let last = UserDefaults.rover.string(forKey: "create.lastTarget.\(source.rawValue)")
             targetID = targets.first { $0.id == last }?.id ?? targets.first?.id
             if targets.isEmpty {
                 error = source == .slack ? "Add a Slack List in Settings first." : "There's nowhere Rover can create a task in \(source.name)."
@@ -227,7 +227,7 @@ struct CreateTaskSheet: View {
                            due: due, messageURL: message, choices: choices)
         do {
             let item = try await store.create(task)
-            let defaults = UserDefaults.standard
+            let defaults = UserDefaults.rover
             defaults.set(source.rawValue, forKey: "create.lastSource")
             defaults.set(target.id, forKey: "create.lastTarget.\(source.rawValue)")
             if let kindID { defaults.set(kindID, forKey: "create.lastKind.\(target.id)") }

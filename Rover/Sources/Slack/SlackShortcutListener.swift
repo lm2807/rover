@@ -35,7 +35,7 @@ final class SlackShortcutListener {
     private var socket: URLSessionWebSocketTask?
     private var handled: [String] = []
 
-    init(slack: SlackConnector, store: TaskStore, defaults: UserDefaults = .standard) {
+    init(slack: SlackConnector, store: TaskStore, defaults: UserDefaults = .rover) {
         self.slack = slack
         self.store = store
         self.defaults = defaults

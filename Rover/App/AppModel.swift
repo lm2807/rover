@@ -23,19 +23,19 @@ final class UIState {
         // property from its own didSet calls the setter again, forever.
         set {
             storedTextSize = min(max(newValue, 0), TextScale.steps.count - 1)
-            UserDefaults.standard.set(storedTextSize, forKey: "textSize")
+            UserDefaults.rover.set(storedTextSize, forKey: "textSize")
         }
     }
     private var storedTextSize: Int = {
-        let defaults = UserDefaults.standard
+        let defaults = UserDefaults.rover
         let saved = defaults.object(forKey: "textSize") == nil ? TextScale.defaultIndex : defaults.integer(forKey: "textSize")
         return min(max(saved, 0), TextScale.steps.count - 1)
     }()
     var textScale: CGFloat { TextScale.steps[textSizeIndex] }
 
     /// The horizontal layout's sidebar; remembered between launches.
-    var showsSidebar = UserDefaults.standard.object(forKey: "showsSidebar") == nil || UserDefaults.standard.bool(forKey: "showsSidebar") {
-        didSet { UserDefaults.standard.set(showsSidebar, forKey: "showsSidebar") }
+    var showsSidebar = UserDefaults.rover.object(forKey: "showsSidebar") == nil || UserDefaults.rover.bool(forKey: "showsSidebar") {
+        didSet { UserDefaults.rover.set(showsSidebar, forKey: "showsSidebar") }
     }
     /// A short confirmation after a create ("Created in Jira").
     var toast: String?
@@ -76,11 +76,13 @@ final class AppModel {
     let inbox: TaskInbox?
     let window = WindowController()
     let isSample: Bool
+    /// Connection settings shared with Rover on your other devices.
+    @ObservationIgnored private let cloud = CloudSettings()
 
     /// Minutes between automatic refreshes; 0 for manual only.
     var refreshMinutes: Int {
         didSet {
-            UserDefaults.standard.set(refreshMinutes, forKey: "refreshMinutes")
+            UserDefaults.rover.set(refreshMinutes, forKey: "refreshMinutes")
             scheduleRefresh()
         }
     }
@@ -90,7 +92,7 @@ final class AppModel {
     @ObservationIgnored private var remindersDebounce: Task<Void, Never>?
 
     init() {
-        let defaults = UserDefaults.standard
+        let defaults = UserDefaults.rover
         refreshMinutes = defaults.object(forKey: "refreshMinutes") as? Int ?? 5
         if LaunchOptions.sampleData {
             isSample = true
@@ -127,10 +129,15 @@ final class AppModel {
         pathMonitor.start(queue: .main)
 
         guard !LaunchOptions.isTesting else { return }
+        if !isSample {
+            cloud.onChange = { [weak self] keys in self?.settingsChangedElsewhere(keys) }
+            cloud.start()
+        }
         slackShortcut?.start()
         inbox?.start()
         Task {
             if LaunchOptions.sampleStates { await seedSampleStates() }
+            pickUpTokens()
             await store.refresh()
             applyLaunchSelection()
         }
@@ -138,7 +145,24 @@ final class AppModel {
     }
 
     func refresh() {
+        pickUpTokens()
         Task { await store.refresh() }
+    }
+
+    /// A connection made, changed or removed in Rover on another device.
+    private func settingsChangedElsewhere(_ keys: Set<String>) {
+        var sources: [SourceKind] = []
+        if keys.contains(where: { $0.hasPrefix("jira.") }) { jira?.reloadSettings(); sources.append(.jira) }
+        if keys.contains(where: { $0.hasPrefix("slack.") }) { slack?.reloadSettings(); sources.append(.slack) }
+        guard !sources.isEmpty else { return }
+        Task { await store.refresh(sources) }
+    }
+
+    /// iCloud Keychain can bring a token after the settings that go with it, so a source
+    /// that's set up but has no token looks again before each refresh.
+    private func pickUpTokens() {
+        if let jira, !jira.connection.isConnected, UserDefaults.rover.string(forKey: "jira.site") != nil { jira.reloadSettings() }
+        if let slack, !slack.connection.isConnected, UserDefaults.rover.string(forKey: "slack.workspace") != nil { slack.reloadSettings() }
     }
 
     /// When the app comes back to the front, catch up if it's been a while.
@@ -155,6 +179,7 @@ final class AppModel {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(interval * 60))
                 guard !Task.isCancelled else { return }
+                self?.pickUpTokens()
                 await self?.store.refresh()
             }
         }
