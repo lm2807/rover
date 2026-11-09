@@ -1,4 +1,7 @@
 import Foundation
+#if os(iOS)
+import WidgetKit
+#endif
 
 /// The local copy: the last items each source sent (so Rover shows something
 /// offline), unsaved changes, and sync times. One JSON file in Rover's
@@ -45,6 +48,10 @@ final class Persistence {
             try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
             let data = try JSONEncoder().encode(snapshot)
             try data.write(to: url, options: .atomic)
+            #if os(iOS)
+            // The Due Today widget reads this copy.
+            WidgetCenter.shared.reloadAllTimelines()
+            #endif
         } catch {
             NSLog("Rover couldn't save its local copy: %@", error.localizedDescription)
         }

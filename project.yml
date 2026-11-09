@@ -27,6 +27,9 @@ targets:
   Rover:
     type: application
     supportedDestinations: [macOS, iOS]
+    dependencies:
+      - target: RoverWidget
+        destinationFilters: [iOS]
     sources:
       - path: Rover
         excludes:
@@ -80,6 +83,30 @@ targets:
         CODE_SIGN_STYLE: Automatic
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Rover/Rover.entitlements
         "CODE_SIGN_ENTITLEMENTS[sdk=iphone*]": Rover/iOS/Rover-iOS.entitlements
+
+  # Due Today on the Home and Lock Screens, with a button to complete each task (see TasksWidget).
+  RoverWidget:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - path: RoverWidget
+        excludes: [Info.plist, "*.entitlements"]
+      - path: Rover/Model
+      - path: Rover/Sources
+        excludes: [Slack/SlackShortcutListener.swift]
+      - path: Rover/Sync
+        excludes: [TaskInbox.swift, LocalHTTP.swift]
+      - path: Rover/Theme/Theme.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover.widget
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: RoverWidget/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Rover
+        INFOPLIST_KEY_NSRemindersFullAccessUsageDescription: "Rover shows your reminders next to your Jira and Slack tasks."
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: RoverWidget/RoverWidget.entitlements
 
   RoverTests:
     type: bundle.unit-test

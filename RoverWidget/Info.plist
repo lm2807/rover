@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.widgetkit-extension</string>
+	</dict>
+	<!-- The same Keychain and app group as the app, so the widget reads its connections (see Keychain, AppGroup). -->
+	<key>RoverKeychainGroup</key>
+	<string>$(DEVELOPMENT_TEAM).$(ROVER_BUNDLE_PREFIX).rover.shared</string>
+	<key>RoverAppGroup</key>
+	<string>group.$(ROVER_BUNDLE_PREFIX).rover</string>
+</dict>
+</plist>
