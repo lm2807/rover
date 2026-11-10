@@ -137,7 +137,7 @@ struct TasksWidgetView: View {
 
     private func row(_ task: TaskItem) -> some View {
         let problem = due.problems[task.id.description]
-        let overdue = (task.due?.day).map { $0 < .today() } ?? false
+        let overdue = task.due?.isOverdue() ?? false
         return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Button(intent: CompleteTaskIntent(taskID: task.id.description)) {
                 Image(systemName: problem == nil ? "circle" : "exclamationmark.circle")

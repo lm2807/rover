@@ -8,7 +8,7 @@ import UIKit
 #endif
 
 /// What Rover asks the system to do about due dates: alerts when tasks come due, and the
-/// overdue count on the app icon now and at each coming midnight (so the iPhone's badge
+/// overdue count on the app icon now and whenever it next goes up (so the iPhone's badge
 /// moves on even while Rover isn't running).
 nonisolated struct DuePlan: Hashable, Sendable {
     struct Alert: Hashable, Sendable {
@@ -18,11 +18,12 @@ nonisolated struct DuePlan: Hashable, Sendable {
         var body: String
     }
 
-    /// Open tasks due before today.
+    /// Open tasks past due: an earlier day, or today after their due time.
     var overdue: Int
     /// Soonest first.
     var alerts: [Alert]
-    /// The overdue count from each coming midnight, when it changes.
+    /// The overdue count from each moment it goes up: a due time passing, or the midnight
+    /// after a date-only task's day.
     var badges: [Date: Int]
     var open: Set<TaskID>
 
@@ -36,7 +37,7 @@ nonisolated struct DuePlan: Hashable, Sendable {
         let open = tasks.filter { TaskQuery.isOpen($0, slidingAway: []) }.map(\.item)
         let today = CalendarDay.today(calendar: calendar, now: now)
         self.open = Set(open.map(\.id))
-        overdue = open.filter { ($0.due?.day).map { $0 < today } ?? false }.count
+        overdue = open.filter { $0.due?.isOverdue(today: today, now: now) ?? false }.count
 
         alerts = open.compactMap { item -> Alert? in
             // A reminder with its own alarm: Reminders already alerts for it.
@@ -50,13 +51,15 @@ nonisolated struct DuePlan: Hashable, Sendable {
         .sorted { ($0.at, $0.title) < ($1.at, $1.title) }
         .prefix(Self.alertLimit).map { $0 }
 
-        // A task due on day D counts from the midnight that ends D.
+        // A task with a time counts from that time; one with only a date, from the midnight that ends it.
         var badges: [Date: Int] = [:]
         var count = overdue
-        let byDay = Dictionary(grouping: open.compactMap { $0.due?.day }.filter { $0 >= today }) { $0 }
-        for day in byDay.keys.sorted().prefix(Self.badgeLimit) {
-            count += byDay[day]!.count
-            badges[day.adding(days: 1, calendar: calendar).date(calendar: calendar)] = count
+        let coming = open.compactMap(\.due).filter { !$0.isOverdue(today: today, now: now) }
+            .map { $0.time ?? $0.day.adding(days: 1, calendar: calendar).date(calendar: calendar) }
+        let byMoment = Dictionary(grouping: coming) { $0 }
+        for moment in byMoment.keys.sorted().prefix(Self.badgeLimit) {
+            count += byMoment[moment]!.count
+            badges[moment] = count
         }
         self.badges = badges
     }
@@ -83,6 +86,8 @@ final class DueNotifier: NSObject {
     @ObservationIgnored private var tasks: [DisplayTask] = []
     @ObservationIgnored private var applied: DuePlan?
     @ObservationIgnored private var applying: Task<Void, Never>?
+    /// Wakes Rover when the next task becomes overdue, so the count moves while it's open.
+    @ObservationIgnored private var nextChange: Task<Void, Never>?
     private nonisolated static let alertPrefix = "due."
     private nonisolated static let badgePrefix = "badge."
 
@@ -112,11 +117,19 @@ final class DueNotifier: NSObject {
     func update(_ tasks: [DisplayTask]) {
         self.tasks = tasks
         let plan = DuePlan(tasks)
-        guard plan != applied else { return }
-        applied = plan
         #if os(macOS)
         NSApp?.dockTile.badgeLabel = badgeOverdue && plan.overdue > 0 ? "\(plan.overdue)" : nil
         #endif
+        guard plan != applied else { return }
+        applied = plan
+        nextChange?.cancel()
+        if let next = plan.badges.keys.min() {
+            nextChange = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(max(next.timeIntervalSinceNow, 0) + 1))
+                guard !Task.isCancelled, let self else { return }
+                update(self.tasks)
+            }
+        }
         guard isLive else { return }
         let previous = applying
         applying = Task {

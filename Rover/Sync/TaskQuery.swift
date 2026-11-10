@@ -66,14 +66,14 @@ nonisolated struct TaskQuery: Sendable {
         return haystack.localizedStandardContains(needle)
     }
 
-    func sections(_ tasks: [DisplayTask], slidingAway: Set<TaskID>, today: CalendarDay = .today()) -> [TaskSection] {
+    func sections(_ tasks: [DisplayTask], slidingAway: Set<TaskID>, today: CalendarDay = .today(), now: Date = .now) -> [TaskSection] {
         let tasks = tasks.filter(matches)
         let open = tasks.filter { Self.isOpen($0, slidingAway: slidingAway) }
         switch view {
         case .all:
-            return Self.byDue(open, today: today, includeUndated: true)
+            return Self.byDue(open, today: today, now: now, includeUndated: true)
         case .today:
-            return Self.byDue(open.filter { ($0.item.due?.day).map { $0 <= today } ?? false }, today: today, includeUndated: false)
+            return Self.byDue(open.filter { ($0.item.due?.day).map { $0 <= today } ?? false }, today: today, now: now, includeUndated: false)
         case .upcoming:
             let later = open.filter { ($0.item.due?.day).map { $0 > today } ?? false }
             let byDay = Dictionary(grouping: later) { $0.item.due!.day }
@@ -92,11 +92,11 @@ nonisolated struct TaskQuery: Sendable {
         sections(tasks, slidingAway: slidingAway, today: today).reduce(0) { $0 + $1.tasks.count }
     }
 
-    private static func byDue(_ tasks: [DisplayTask], today: CalendarDay, includeUndated: Bool) -> [TaskSection] {
+    private static func byDue(_ tasks: [DisplayTask], today: CalendarDay, now: Date, includeUndated: Bool) -> [TaskSection] {
         var overdue: [DisplayTask] = [], dueToday: [DisplayTask] = [], later: [DisplayTask] = [], undated: [DisplayTask] = []
         for task in tasks {
-            guard let day = task.item.due?.day else { undated.append(task); continue }
-            if day < today { overdue.append(task) } else if day == today { dueToday.append(task) } else { later.append(task) }
+            guard let due = task.item.due else { undated.append(task); continue }
+            if due.isOverdue(today: today, now: now) { overdue.append(task) } else if due.day == today { dueToday.append(task) } else { later.append(task) }
         }
         var sections: [TaskSection] = []
         if !overdue.isEmpty { sections.append(TaskSection(id: "overdue", title: "Overdue", tasks: sorted(overdue))) }

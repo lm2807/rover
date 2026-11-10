@@ -61,5 +61,10 @@ nonisolated struct Due: Codable, Hashable, Sendable, Comparable {
 
     var sortDate: Date { time ?? day.date() }
 
+    /// Past due: an earlier day, or today once its time has passed.
+    func isOverdue(today: CalendarDay = .today(), now: Date = .now) -> Bool {
+        day < today || (day == today && time.map { $0 <= now } ?? false)
+    }
+
     static func < (a: Due, b: Due) -> Bool { a.sortDate < b.sortDate }
 }

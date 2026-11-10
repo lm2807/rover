@@ -33,6 +33,16 @@ struct DuePlanTests {
         #expect(plan.overdue == 2)
     }
 
+    @Test func aTaskWithATimeIsOverdueOnceItPasses() {
+        let plan = DuePlan([
+            task("1", due: Due(day: day(9), time: at(9, 11)), alertsItself: true, source: .reminders),
+            task("2", due: Due(day: day(9), time: at(9, 13, 59)), source: .reminders),
+            task("3", due: Due(day: day(9), time: at(9, 16)), source: .reminders),   // later today
+        ], now: at(9, 14), calendar: calendar)
+        #expect(plan.overdue == 2)
+        #expect(plan.badges == [at(9, 16): 3])
+    }
+
     @Test func alertsAtTheDueTimeOrNineOnDateOnlyDays() {
         let plan = DuePlan([
             task("1", due: Due(day: day(10))),
@@ -62,6 +72,16 @@ struct DuePlanTests {
         ], now: at(9, 14), calendar: calendar)
         #expect(plan.overdue == 1)
         #expect(plan.badges == [at(10, 0): 3, at(13, 0): 4])
+    }
+
+    @Test func badgeMovesAtDueTimesAndMidnights() {
+        let plan = DuePlan([
+            task("1", due: Due(day: day(10), time: at(10, 8)), source: .reminders),
+            task("2", due: Due(day: day(10))),
+            task("3", due: Due(day: day(10), time: at(10, 8)), source: .reminders),
+        ], now: at(9, 14), calendar: calendar)
+        #expect(plan.overdue == 0)
+        #expect(plan.badges == [at(10, 8): 2, at(11, 0): 3])
     }
 
     @Test func stopsAtTheSystemsLimit() {

@@ -89,7 +89,7 @@ nonisolated struct DueTasks: Sendable {
             .sorted { ($0.due!, $0.title) < ($1.due!, $1.title) }
     }
 
-    var overdueCount: Int { tasks.filter { ($0.due?.day).map { $0 < .today() } ?? false }.count }
+    var overdueCount: Int { tasks.filter { $0.due?.isOverdue() ?? false }.count }
 }
 
 extension TaskID {

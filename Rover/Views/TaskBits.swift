@@ -38,7 +38,7 @@ struct DueLabel: View {
 
     var body: some View {
         let today = CalendarDay.today()
-        let overdue = !isCompleted && due.day < today
+        let overdue = !isCompleted && due.isOverdue(today: today)
         Label {
             Text(Self.text(for: due, today: today, overdue: overdue))
         } icon: {

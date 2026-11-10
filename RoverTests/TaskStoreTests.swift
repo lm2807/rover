@@ -286,6 +286,22 @@ struct TaskQueryTests {
         #expect(sections.flatMap(\.tasks).count == 4)
     }
 
+    @Test func aTimePassedTodayIsOverdue() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .current
+        let morning = calendar.date(bySettingHour: 9, minute: 0, second: 0, of: today.date())!
+        let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: today.date())!
+        func timed(_ title: String, _ time: Date) -> DisplayTask {
+            let item = TaskItem(id: TaskID(source: .reminders, itemID: title), title: title, due: Due(day: today, time: time))
+            return DisplayTask(item: item, base: item, write: nil, changedElsewhere: false)
+        }
+        let sections = TaskQuery(view: .all).sections([timed("missed", morning), timed("tonight", evening), task("date only", due: 0)],
+                                                      slidingAway: [], today: today, now: morning.addingTimeInterval(3600))
+        #expect(sections.map(\.id) == ["overdue", "today"])
+        #expect(sections[0].tasks.map(\.item.title) == ["missed"])
+        #expect(Set(sections[1].tasks.map(\.item.title)) == ["tonight", "date only"])
+    }
+
     @Test func todayIncludesOverdueOnly() {
         let tasks = [task("late", due: -2), task("now", due: 0), task("soon", due: 3), task("someday", due: nil)]
         let titles = TaskQuery(view: .today).sections(tasks, slidingAway: [], today: today).flatMap(\.tasks).map(\.item.title)
