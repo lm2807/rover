@@ -89,6 +89,11 @@ The same app target builds for the iPhone (`scripts/sim.sh -sampleData` runs it 
 - **Disconnect** forgets that source's token, cached items and unsaved changes (the confirmation says how many). Nothing changes in the source.
 - Items done in the last 14 days show in Completed. Due dates are only shown when the source has them. Rover never makes them up.
 
+## Due dates: badge and notifications
+- **Overdue badge:** the Dock icon (Mac) and app icon (iPhone) show how many open tasks are overdue (due before today, the same rule as the list's Overdue section). It updates as tasks change and at midnight. On iPhone, Rover also schedules silent badge-only notifications for the next 14 midnights where the count goes up, so the badge keeps moving while Rover isn't running; a task completed elsewhere is only noticed the next time Rover syncs.
+- **Due notifications:** a task with a due time notifies at that time; one with only a date notifies at 9 AM on that day. Tasks already past due when Rover learns about them don't notify. Reminders that have their own alarm are left to Reminders, so they don't alert twice. Clicking a notification opens the task. Completing a task removes its delivered notification.
+- Both are scheduled on each device (local only, no push), so with Rover on the Mac and iPhone a due task notifies on both. iOS keeps at most 64 scheduled notifications per app: Rover schedules the soonest 50 due alerts plus the badge updates. Settings › General (Mac) or Settings (iPhone) › Notifications turns either off. Sample data never schedules notifications, since it shares the bundle ID with the real app. The planning is `DuePlan`, the scheduling is `DueNotifier` (`Rover/App/DueNotifier.swift`).
+
 ## Privacy
 - Tokens live in the login Keychain (this Mac only) and are never logged.
 - The local copy (`~/Library/Containers/com.danberman.rover/Data/Library/Application Support/Rover/tasks.json`) holds the fields needed to show and sync tasks, plus pending writes.
@@ -121,7 +126,7 @@ RoverTests       sync engine, views, Jira/Slack/Reminders mapping
 
 ## Status
 
-Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 57 unit tests.
+Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 74 unit tests.
 
 **Not yet exercised against live accounts**, and worth checking on first connect:
 - Slack shortcut: filling a to-do List's built-in Assignee column with `{"user": [id]}` (Slack documents that shape for people columns, not for `todo_assignee`). If Slack rejects it, Rover adds the item unassigned and says so. Also unconfirmed: the Socket Mode envelope type for message shortcuts (Rover handles any envelope by its payload type).

@@ -76,6 +76,8 @@ final class AppModel {
     let window = WindowController()
     #endif
     let isSample: Bool
+    /// The overdue count on the app icon and notifications when tasks come due.
+    let notifier: DueNotifier
     /// Connection settings shared with Rover on your other devices.
     @ObservationIgnored private let cloud = CloudSettings()
 
@@ -115,6 +117,7 @@ final class AppModel {
             Keychain.delete("slack-app-token")
             UserDefaults.rover.removeObject(forKey: "slack.shortcutList")
         }
+        notifier = DueNotifier(isLive: !isSample && !LaunchOptions.isTesting)
         #if os(macOS)
         let port = LaunchOptions.apiPort ?? (isSample ? nil : LocalHTTP.defaultPort)
         let store = store
@@ -124,6 +127,7 @@ final class AppModel {
         reminders?.onChange = { [weak self] in self?.remindersChanged() }
         if !isSample { RoverServices.appStore = store }
         if let view = LaunchOptions.view { ui.view = view }
+        notifier.onOpen = { [weak self] id in self?.show(id) }
 
         pathMonitor.pathUpdateHandler = { [weak self] path in
             let online = path.status == .satisfied
@@ -139,6 +143,7 @@ final class AppModel {
         #if os(macOS)
         inbox?.start()
         #endif
+        watchDueDates()
         Task {
             if LaunchOptions.sampleStates { await seedSampleStates() }
             pickUpTokens()
@@ -171,8 +176,34 @@ final class AppModel {
 
     /// When the app comes back to the front, catch up if it's been a while.
     func becameActive() {
+        notifier.update(store.tasks)
+        Task { await notifier.checkAuthorization() }
         if let last = store.lastSync, Date.now.timeIntervalSince(last) < 60 { return }
         refresh()
+    }
+
+    /// Keeps the overdue badge and due notifications current as tasks change and days pass.
+    private func watchDueDates() {
+        notifier.start()
+        Task { [store, notifier] in
+            for await tasks in Observations({ store.tasks }) { notifier.update(tasks) }
+        }
+        NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self.map { $0.notifier.update($0.store.tasks) } }
+        }
+    }
+
+    /// A task from a clicked notification: shown in the list, whatever it was filtered to.
+    private func show(_ id: TaskID) {
+        #if os(macOS)
+        NSApp.activate()
+        #endif
+        if let task = store.task(id), !ui.query.matches(task) || ui.view == .completed || ui.view == .upcoming {
+            ui.view = .all
+            ui.source = nil
+            ui.search = ""
+        }
+        ui.selection = id
     }
 
     private func scheduleRefresh() {

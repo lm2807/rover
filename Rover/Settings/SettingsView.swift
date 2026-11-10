@@ -546,6 +546,7 @@ struct GeneralSettings: View {
                 Text("Jira and Slack don't notify Rover of changes, so Rover checks them on this schedule while it's open, and when you press ⌘R. Reminders updates right away.")
                     .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
+            NotificationsSection()
             Section("Text size") {
                 @Bindable var ui = app.ui
                 HStack(spacing: 10) {

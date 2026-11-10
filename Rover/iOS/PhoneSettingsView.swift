@@ -25,6 +25,7 @@ struct PhoneSettingsView: View {
                     Text("Jira and Slack connections sync with Rover on your Mac through iCloud: tokens in iCloud Keychain, which is end-to-end encrypted, and settings in your iCloud account. Reminders uses the lists on this iPhone.")
                 }
                 QuickAddSection()
+                NotificationsSection()
                 Section("Your data") {
                     Text("Rover keeps a copy of your tasks on this iPhone so it can show them offline, and keeps changes that haven't saved yet until their source confirms them. Nothing is sent anywhere except to Jira and Slack themselves.")
                         .font(.footnote)

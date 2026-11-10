@@ -142,6 +142,7 @@ final class RemindersConnector: SourceConnector {
             notes: reminder.notes.map(Markdown.escape).flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 },
             openURL: URL(string: "x-apple-reminderkit://REMCDReminder/\(reminder.calendarItemIdentifier)"),
             sourceUpdatedAt: reminder.lastModifiedDate,
+            alertsItself: reminder.hasAlarms ? true : nil,
             capabilities: Capabilities(complete: writable ? .yes : readOnly, editTitle: writable ? .yes : readOnly,
                                        editDue: writable ? .yes : readOnly, dueTime: true,
                                        editAssignee: .no("Reminders can't be assigned to people."))

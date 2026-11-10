@@ -27,6 +27,8 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
     var messageURL: URL?
     /// When the source last changed this item, used to spot edits made elsewhere.
     var sourceUpdatedAt: Date?
+    /// The source alerts when it's due on its own (a reminder with an alarm), so Rover doesn't.
+    var alertsItself: Bool?
     var capabilities: Capabilities
 
     var source: SourceKind { id.source }
@@ -34,7 +36,8 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
     init(
         id: TaskID, title: String, isCompleted: Bool = false, completedAt: Date? = nil, due: Due? = nil,
         container: String? = nil, containerID: String? = nil, reference: String? = nil, status: String? = nil, itemType: String? = nil, assignees: [Person]? = nil, notes: String? = nil,
-        openURL: URL? = nil, messageURL: URL? = nil, sourceUpdatedAt: Date? = nil, capabilities: Capabilities = .all
+        openURL: URL? = nil, messageURL: URL? = nil, sourceUpdatedAt: Date? = nil, alertsItself: Bool? = nil,
+        capabilities: Capabilities = .all
     ) {
         self.id = id
         self.title = title
@@ -51,6 +54,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
         self.openURL = openURL
         self.messageURL = messageURL
         self.sourceUpdatedAt = sourceUpdatedAt
+        self.alertsItself = alertsItself
         self.capabilities = capabilities
     }
 }
