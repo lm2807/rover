@@ -12,8 +12,12 @@ xcodegen -q
 out=build/release
 rm -rf $out
 # A new build number each commit, or macOS keeps showing the icon it cached.
-xcodebuild -project Rover.xcodeproj -scheme Rover -configuration Release -destination 'generic/platform=macOS' \
-  -derivedDataPath $out -allowProvisioningUpdates -quiet CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) build
+# The iCloud entitlements need a profile listing this Mac, or it won't launch
+# ("Launchd job spawn failed"); building for this Mac (not generic) with device
+# registration adds a new Mac to the team.
+xcodebuild -project Rover.xcodeproj -scheme Rover -configuration Release -destination 'platform=macOS' \
+  -derivedDataPath $out -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet \
+  CURRENT_PROJECT_VERSION=$(git rev-list --count HEAD) build
 app=$out/Build/Products/Release/Rover.app
 codesign --verify --deep --strict $app
 
