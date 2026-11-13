@@ -91,6 +91,13 @@ function resolveDue(choice, takesTime, custom) {
   }
 }
 
+// Each service's colour in Rover (Theme.color(for:)), so the menu reads the same.
+const SERVICE_ICONS = {
+  jira: { source: Icon.Layers, tintColor: { light: "#2457B8", dark: "#7FA7FF" } },
+  slack: { source: Icon.Hashtag, tintColor: { light: "#7A6000", dark: "#F2D04B" } },
+  reminders: { source: Icon.CheckList, tintColor: { light: "#1F7A35", dark: "#6FD884" } },
+};
+
 // Jira targets are named "Project name (KEY)", so the default project is found by its key.
 function defaultTarget(source) {
   const targets = source?.targets ?? [];
@@ -220,9 +227,9 @@ export default function AddRoverTask(props) {
         }}
       />
       <Form.Dropdown id="service" title="Service" value={service} onChange={setService}>
-        <Form.Dropdown.Item value="jira" title="Jira" icon={Icon.Layers} />
-        <Form.Dropdown.Item value="slack" title="Slack Lists" icon={Icon.Hashtag} />
-        <Form.Dropdown.Item value="reminders" title="Apple Reminders" icon={Icon.CheckList} />
+        <Form.Dropdown.Item value="jira" title="Jira" icon={SERVICE_ICONS.jira} />
+        <Form.Dropdown.Item value="slack" title="Slack Lists" icon={SERVICE_ICONS.slack} />
+        <Form.Dropdown.Item value="reminders" title="Apple Reminders" icon={SERVICE_ICONS.reminders} />
       </Form.Dropdown>
       {source?.targets?.length ? (
         <Form.Dropdown
