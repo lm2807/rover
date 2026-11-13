@@ -26,6 +26,7 @@ async function rover(path, init = {}) {
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 // Rover takes the day as written here (this Mac's), and a time only where the source keeps one.
 function localDay(date) {
@@ -47,7 +48,10 @@ function daysToNextMonday() {
 function dueChoices(takesTime) {
   const toMonday = daysToNextMonday();
   const monday = daysFromToday(toMonday);
-  const mondayTitle = `Next Monday, ${MONTHS[monday.getMonth()]} ${monday.getDate()}${takesTime ? ", 9:00 AM" : ""}`;
+  const week = daysFromToday(7);
+  const at9 = takesTime ? ", 9:00 AM" : "";
+  const mondayTitle = `Next Monday, ${MONTHS[monday.getMonth()]} ${monday.getDate()}${at9}`;
+  const weekTitle = `In a week, ${WEEKDAYS[week.getDay()]} ${MONTHS[week.getMonth()]} ${week.getDate()}${at9}`;
   return [
     { id: "none", title: "No due date" },
     ...(takesTime
@@ -60,7 +64,9 @@ function dueChoices(takesTime) {
           { id: "today", title: "Today" },
           { id: "tomorrow", title: "Tomorrow" },
         ]),
-    ...(toMonday > 1 ? [{ id: "monday", title: mondayTitle }] : []),
+    // On a Monday, next Monday is the week out, so it's offered once.
+    ...(toMonday > 1 && toMonday < 7 ? [{ id: "monday", title: mondayTitle }] : []),
+    { id: "week", title: weekTitle },
     { id: "custom", title: "Custom…" },
   ];
 }
@@ -77,6 +83,7 @@ function resolveDue(choice, takesTime, custom) {
     case "today": return { day: localDay(new Date()) };
     case "tomorrow": return morning(1);
     case "monday": return morning(daysToNextMonday());
+    case "week": return morning(7);
     case "custom":
       if (!custom) return undefined;
       return takesTime && (custom.getHours() || custom.getMinutes()) ? timed(custom) : { day: localDay(custom) };
