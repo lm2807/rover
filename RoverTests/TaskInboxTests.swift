@@ -92,6 +92,36 @@ struct TaskInboxTests {
         #expect(created == 201)
     }
 
+    @Test @MainActor func takesADueDateWhereTheSourceHasOne() async throws {
+        let store = TaskStore(connectors: SampleData.connectors(), persistence: nil)
+        await store.refresh()
+        let inbox = TaskInbox(store: store, port: Self.port)
+        let jira = try #require(try await store.connector(for: .jira)?.createTargets().first?.id)
+        let reminders = try #require(try await store.connector(for: .reminders)?.createTargets().first?.id)
+
+        let (_, form) = await inbox.respond(to: try Self.request(Self.tinycast("GET", "/v1/form?source=jira&target=\(jira)")))
+        #expect((form as? [String: Any])?["due"] as? Bool == true)
+        #expect((form as? [String: Any])?["dueTime"] as? Bool == false)
+
+        let time = "2026-11-13T18:30:00.000Z"
+        let dated = #"{"source":"reminders","target":"\#(reminders)","title":"Call the bank","due":{"day":"2026-11-13","time":"\#(time)"}}"#
+        let (created, _) = await inbox.respond(to: try Self.request(Self.tinycast("POST", "/v1/tasks", body: dated)))
+        #expect(created == 201)
+        let due = try #require(store.tasks.first { $0.item.title == "Call the bank" }?.item.due)
+        #expect(due.day == CalendarDay(year: 2026, month: 11, day: 13))
+        #expect(due.time == (try Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(time)))
+
+        let dayOnly = #"{"source":"jira","target":"\#(jira)","title":"Renew the cert","due":{"day":"2026-11-20","time":"\#(time)"}}"#
+        let (createdJira, _) = await inbox.respond(to: try Self.request(Self.tinycast("POST", "/v1/tasks", body: dayOnly)))
+        #expect(createdJira == 201)
+        let jiraDue = try #require(store.tasks.first { $0.item.title == "Renew the cert" }?.item.due)
+        #expect(jiraDue == Due(day: CalendarDay(year: 2026, month: 11, day: 20)))
+
+        let garbled = #"{"source":"jira","target":"\#(jira)","title":"Fix it","due":{"day":"soon"}}"#
+        let (refused, _) = await inbox.respond(to: try Self.request(Self.tinycast("POST", "/v1/tasks", body: garbled)))
+        #expect(refused == 400)
+    }
+
     @Test @MainActor func refusesAnEmptyTitleAndStrangers() async throws {
         let inbox = TaskInbox(store: TaskStore(connectors: SampleData.connectors(), persistence: nil), port: Self.port)
         let empty = #"{"source":"jira","target":"x","title":"  "}"#

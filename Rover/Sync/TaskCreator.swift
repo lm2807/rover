@@ -70,7 +70,7 @@ struct TaskCreator {
     /// Creates the task once the source confirms it. `choices` are option IDs by field; a link
     /// is kept with the task where the source has a place for it.
     func create(title rawTitle: String, source: SourceKind, targetID: String?, choices: [String: String] = [:],
-                notes: String? = nil, link: URL? = nil) async throws -> (TaskItem, Prepared) {
+                due: Due? = nil, notes: String? = nil, link: URL? = nil) async throws -> (TaskItem, Prepared) {
         let title = rawTitle.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !title.isEmpty else { throw Failure(kind: .badRequest, message: "Type a title first.") }
         let prepared = try await prepare(source: source, targetID: targetID)
@@ -86,7 +86,11 @@ struct TaskCreator {
         guard missing.isEmpty else {
             throw Failure(kind: .refused, message: "Choose \(ListFormatter.localizedString(byJoining: missing)) first.")
         }
+        if due != nil, !prepared.form.supportsDue {
+            throw Failure(kind: .refused, message: "\(prepared.target.name) doesn't take a due date.")
+        }
         var task = NewTask(target: prepared.target, kindID: prepared.kindID, title: title, choices: picked)
+        task.due = due.map { Due(day: $0.day, time: prepared.form.supportsDueTime ? $0.time : nil) }
         task.notes = notes?.trimmingCharacters(in: .whitespacesAndNewlines).nonEmpty
         task.link = link
         if let link, prepared.form.supportsMessageLink, SlackMessageLink(link.absoluteString) != nil { task.messageURL = link }

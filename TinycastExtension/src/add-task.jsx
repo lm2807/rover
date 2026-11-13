@@ -25,6 +25,15 @@ async function rover(path, init = {}) {
   return json;
 }
 
+// Rover takes the day as written here, and a time only where the source keeps one. Tinycast has no
+// isFullDay, so a picked midnight means "no time".
+function dueBody(date, takesTime) {
+  const pad = (n) => String(n).padStart(2, "0");
+  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+  const timed = takesTime && (date.getHours() || date.getMinutes());
+  return timed ? { day, time: date.toISOString() } : { day };
+}
+
 // Jira targets are named "Project name (KEY)", so the default project is found by its key.
 function defaultTarget(source) {
   const targets = source?.targets ?? [];
@@ -46,6 +55,7 @@ export default function AddRoverTask(props) {
   // The target's dropdowns (Jira's "Effort (IT)"), by "service/target", and what's picked in each.
   const [forms, setForms] = useState({});
   const [picked, setPicked] = useState({});
+  const [due, setDue] = useState(null);
 
   async function load() {
     setProblem(undefined);
@@ -77,8 +87,8 @@ export default function AddRoverTask(props) {
   useEffect(() => {
     if (!source?.targets?.length || !target || forms[formKey]) return;
     rover(`/v1/form?source=${encodeURIComponent(service)}&target=${encodeURIComponent(target)}`)
-      .then(({ choices }) => {
-        setForms((current) => ({ ...current, [formKey]: { choices } }));
+      .then(({ choices, due, dueTime }) => {
+        setForms((current) => ({ ...current, [formKey]: { choices, due, dueTime } }));
         setPicked((current) => {
           const next = { ...current };
           for (const choice of choices) if (!(choice.id in next)) next[choice.id] = choice.default ?? "";
@@ -106,6 +116,7 @@ export default function AddRoverTask(props) {
           target,
           title,
           choices: Object.fromEntries(choices.filter((choice) => picked[choice.id]).map((choice) => [choice.id, picked[choice.id]])),
+          ...(form?.due && due ? { due: dueBody(due, form.dueTime) } : {}),
         }),
       });
       toast.hide();
@@ -173,6 +184,15 @@ export default function AddRoverTask(props) {
           ))}
         </Form.Dropdown>
       ))}
+      {form?.due ? (
+        <Form.DatePicker
+          id="due"
+          title="Due"
+          type={form.dueTime ? Form.DatePicker.Type.DateTime : Form.DatePicker.Type.Date}
+          value={due}
+          onChange={setDue}
+        />
+      ) : null}
       {problem ? (
         <Form.Description
           title="Rover"

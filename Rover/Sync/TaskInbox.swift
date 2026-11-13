@@ -9,7 +9,8 @@ import Network
 ///
 ///   GET  /v1/targets  the connected services and where each can create (projects, lists)
 ///   GET  /v1/form?source=jira&target=<id>  the dropdowns that target takes (a Jira "Effort")
-///   POST /v1/tasks    {"source": "jira", "target": "<id>", "title": "…", "choices": {"<field>": "<option>"}}
+///   POST /v1/tasks    {"source": "jira", "target": "<id>", "title": "…", "choices": {"<field>": "<option>"},
+///                      "due": {"day": "2026-11-13", "time": "<ISO 8601, where the source keeps one>"}}
 @MainActor
 final class TaskInbox {
     private let store: TaskStore
@@ -124,7 +125,7 @@ final class TaskInbox {
                 entry["default"] = choice.defaultID
                 return entry
             }
-            return (200, ["choices": choices])
+            return (200, ["choices": choices, "due": prepared.form.supportsDue, "dueTime": prepared.form.supportsDueTime])
         } catch {
             return Self.answer(Self.failure(error))
         }
@@ -135,6 +136,12 @@ final class TaskInbox {
         var target: String
         var title: String
         var choices: [String: String]?
+        var due: DueBody?
+    }
+
+    private struct DueBody: Decodable {
+        var day: String
+        var time: String?
     }
 
     private func create(_ body: Data) async -> (Int, Any) {
@@ -142,9 +149,15 @@ final class TaskInbox {
               let kind = SourceKind(rawValue: request.source) else {
             return (400, ["error": "Rover needs a source, a target and a title."])
         }
+        var due: Due?
+        if let body = request.due {
+            guard let day = CalendarDay(iso: body.day) else { return (400, ["error": "Rover couldn't read that due date."]) }
+            // JavaScript's toISOString() always has milliseconds.
+            due = Due(day: day, time: body.time.flatMap { try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse($0) })
+        }
         do {
             let (item, prepared) = try await creator.create(title: request.title, source: kind, targetID: request.target,
-                                                            choices: request.choices ?? [:])
+                                                            choices: request.choices ?? [:], due: due)
             var created: [String: Any] = ["title": item.title, "service": kind.name, "place": prepared.target.name]
             created["reference"] = item.reference
             created["url"] = item.openURL?.absoluteString
