@@ -25,13 +25,63 @@ async function rover(path, init = {}) {
   return json;
 }
 
-// Rover takes the day as written here, and a time only where the source keeps one. Tinycast has no
-// isFullDay, so a picked midnight means "no time".
-function dueBody(date, takesTime) {
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+// Rover takes the day as written here (this Mac's), and a time only where the source keeps one.
+function localDay(date) {
   const pad = (n) => String(n).padStart(2, "0");
-  const day = `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-  const timed = takesTime && (date.getHours() || date.getMinutes());
-  return timed ? { day, time: date.toISOString() } : { day };
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function daysFromToday(n, hour = 0) {
+  const now = new Date();
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate() + n, hour);
+}
+
+// On a Sunday, tomorrow already is Monday; on a Monday, it's the one a week away.
+function daysToNextMonday() {
+  return (8 - new Date().getDay()) % 7 || 7;
+}
+
+// The quick choices, like the Slack shortcut's window. Times only where the source keeps one.
+function dueChoices(takesTime) {
+  const toMonday = daysToNextMonday();
+  const monday = daysFromToday(toMonday);
+  const mondayTitle = `Next Monday, ${MONTHS[monday.getMonth()]} ${monday.getDate()}${takesTime ? ", 9:00 AM" : ""}`;
+  return [
+    { id: "none", title: "No due date" },
+    ...(takesTime
+      ? [
+          { id: "in1h", title: "In 1 hour" },
+          { id: "in3h", title: "In 3 hours" },
+          { id: "tomorrow", title: "Tomorrow, 9:00 AM" },
+        ]
+      : [
+          { id: "today", title: "Today" },
+          { id: "tomorrow", title: "Tomorrow" },
+        ]),
+    ...(toMonday > 1 ? [{ id: "monday", title: mondayTitle }] : []),
+    { id: "custom", title: "Custom…" },
+  ];
+}
+
+// What Rover gets for a choice, worked out when the form is sent so "In 1 hour" counts from then.
+// Tinycast has no isFullDay, so a custom midnight means "no time".
+function resolveDue(choice, takesTime, custom) {
+  const timed = (date) => ({ day: localDay(date), time: date.toISOString() });
+  const morning = (n) => (takesTime ? timed(daysFromToday(n, 9)) : { day: localDay(daysFromToday(n)) });
+  const later = (hours) => timed(new Date(Math.round((Date.now() + hours * 3600000) / 60000) * 60000));
+  switch (choice) {
+    case "in1h": return later(1);
+    case "in3h": return later(3);
+    case "today": return { day: localDay(new Date()) };
+    case "tomorrow": return morning(1);
+    case "monday": return morning(daysToNextMonday());
+    case "custom":
+      if (!custom) return undefined;
+      return takesTime && (custom.getHours() || custom.getMinutes()) ? timed(custom) : { day: localDay(custom) };
+    default: return undefined;
+  }
 }
 
 // Jira targets are named "Project name (KEY)", so the default project is found by its key.
@@ -55,7 +105,8 @@ export default function AddRoverTask(props) {
   // The target's dropdowns (Jira's "Effort (IT)"), by "service/target", and what's picked in each.
   const [forms, setForms] = useState({});
   const [picked, setPicked] = useState({});
-  const [due, setDue] = useState(null);
+  const [dueChoice, setDueChoice] = useState("none");
+  const [customDue, setCustomDue] = useState(null);
 
   async function load() {
     setProblem(undefined);
@@ -99,6 +150,9 @@ export default function AddRoverTask(props) {
   }, [formKey, source]);
 
   const choices = form?.choices ?? [];
+  const dueOptions = form?.due ? dueChoices(form.dueTime) : [];
+  // Jira has no "In 1 hour", so a choice the new target lacks falls back to none.
+  const dueValue = dueOptions.some((option) => option.id === dueChoice) ? dueChoice : "none";
 
   async function submit() {
     if (!title.trim()) return setTitleError("Type what the task is");
@@ -106,6 +160,11 @@ export default function AddRoverTask(props) {
     if (form?.error) return showToast({ style: Toast.Style.Failure, title: "Not added", message: form.error });
     const missing = choices.filter((choice) => choice.required && !picked[choice.id]).map((choice) => choice.name);
     if (missing.length) return showToast({ style: Toast.Style.Failure, title: `Choose ${missing.join(" and ")}` });
+    const due = form?.due ? resolveDue(dueValue, form.dueTime, customDue) : undefined;
+    if (form?.due && dueValue === "custom" && !due) return showToast({ style: Toast.Style.Failure, title: "Pick a due date" });
+    if (due?.time && new Date(due.time) < new Date()) {
+      return showToast({ style: Toast.Style.Failure, title: "That time has already passed" });
+    }
     setSaving(true);
     const toast = await showToast({ style: Toast.Style.Animated, title: `Adding to ${source.name}…` });
     try {
@@ -116,7 +175,7 @@ export default function AddRoverTask(props) {
           target,
           title,
           choices: Object.fromEntries(choices.filter((choice) => picked[choice.id]).map((choice) => [choice.id, picked[choice.id]])),
-          ...(form?.due && due ? { due: dueBody(due, form.dueTime) } : {}),
+          ...(due ? { due } : {}),
         }),
       });
       toast.hide();
@@ -185,12 +244,19 @@ export default function AddRoverTask(props) {
         </Form.Dropdown>
       ))}
       {form?.due ? (
+        <Form.Dropdown id="dueChoice" title="Due" value={dueValue} onChange={setDueChoice}>
+          {dueOptions.map((option) => (
+            <Form.Dropdown.Item key={option.id} value={option.id} title={option.title} />
+          ))}
+        </Form.Dropdown>
+      ) : null}
+      {form?.due && dueValue === "custom" ? (
         <Form.DatePicker
-          id="due"
-          title="Due"
+          id="customDue"
+          title="Date"
           type={form.dueTime ? Form.DatePicker.Type.DateTime : Form.DatePicker.Type.Date}
-          value={due}
-          onChange={setDue}
+          value={customDue}
+          onChange={setCustomDue}
         />
       ) : null}
       {problem ? (
