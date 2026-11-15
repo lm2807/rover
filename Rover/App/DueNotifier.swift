@@ -204,14 +204,21 @@ final class DueNotifier: NSObject {
     }
 }
 
+// The completion-handler forms, not the async ones: an async delegate method hands its
+// completion back to the system off the main thread, and on iPhone UIKit then aborts
+// (tapping a notification crashed Rover).
 extension DueNotifier: UNUserNotificationCenterDelegate {
     /// Shown even while Rover is in front.
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
-        [.banner, .list, .sound]
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                            withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler([.banner, .list, .sound])
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
-        guard let id = Self.taskID(response.notification.request.content.userInfo) else { return }
-        await MainActor.run { onOpen(id) }
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                            withCompletionHandler completionHandler: @escaping () -> Void) {
+        if let id = Self.taskID(response.notification.request.content.userInfo) {
+            Task { @MainActor in onOpen(id) }
+        }
+        completionHandler()
     }
 }
