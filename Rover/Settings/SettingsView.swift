@@ -239,30 +239,28 @@ struct SlackSettings: View {
     @Environment(\.openURL) private var openURL
 
     @State private var token = ""
-    @State private var listLink = ""
     @State private var busy = false
     @State private var message: String?
-    @State private var listMessage: String?
     @State private var copied = false
 
     var body: some View {
         if let slack = app.slack {
             Form {
                 ConnectionHeader(source: .slack, connection: slack.connection,
-                                 disconnectNote: "Rover will forget its Slack token and your Lists, and remove Slack items from this Mac. Nothing changes in Slack. You can also remove Rover's Slack app from your workspace.")
+                                 disconnectNote: "Rover will forget its Slack token and stop showing Slack tasks. They stay in the Slack list in Reminders, and nothing changes in Slack.")
 
                 Section {
-                    Text("Rover shows items from the Slack Lists you add here. Completing or editing one changes it in the List in Slack. Slack messages aren't tasks on their own: to track one, create a List item from it in New Task, and the item links back to the message.")
+                    Text("Slack tasks are messages you want to act on. Add one with Add to Rover on any message in Slack, or paste a message link in New Task. Rover keeps them in a Reminders list named \u{201C}Slack\u{201D}, so they sync between your Mac and iPhone through iCloud, and each links back to its message. Nothing changes in Slack.")
                         .scaledFont(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     Text("How Slack works in Rover")
                 }
 
-                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil {
+                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil && slack.reminderAccess == .fullAccess {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
-                            Text("1. Create a Slack app from Rover's manifest (it asks only for Lists and message-reading permissions).")
+                            Text("1. Create a Slack app from Rover's manifest (it asks to read messages you add, and adds the Add to Rover shortcut).")
                             HStack {
                                 Button(copied ? "Copied" : "Copy Manifest") {
                                     Clipboard.copy(Self.manifest)
@@ -270,7 +268,7 @@ struct SlackSettings: View {
                                 }
                                 Button("Open Slack Apps…") { openURL(URL(string: "https://api.slack.com/apps?new_app=1")!) }
                             }
-                            Text("2. Choose From a manifest, paste it, then Install to Workspace.")
+                            Text("2. Choose From a manifest, paste it, then install it. On Enterprise Grid, install it to the organization (an org admin can) and add it to the workspaces you use, so its shortcut works in all of them.")
                             Text("3. Copy the User OAuth Token from OAuth & Permissions and paste it here.")
                         }
                         .scaledFont(.callout)
@@ -289,62 +287,48 @@ struct SlackSettings: View {
                     } header: {
                         Text("Connect Slack")
                     } footer: {
-                        Text("Lists need a paid Slack plan. The token stays in your Keychain on this Mac.")
+                        Text("The token stays in iCloud Keychain. Rover uses it to read a linked message's text, and to collect messages from the shortcut.")
                             .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                 }
 
-                if slack.connection.isConnected {
+                if slack.connection.isConnected && slack.reminderAccess != .fullAccess {
                     Section {
-                        if slack.lists.isEmpty {
-                            Text("No Lists yet.").foregroundStyle(.secondary)
-                        }
-                        ForEach(slack.lists) { list in
-                            HStack(alignment: .firstTextBaseline) {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(list.title)
-                                    if let error = slack.listErrors[list.id] {
-                                        Label(error, systemImage: "exclamationmark.triangle")
-                                            .scaledFont(.caption).foregroundStyle(Theme.warning)
-                                            .fixedSize(horizontal: false, vertical: true)
-                                    }
-                                }
-                                Spacer()
-                                Button("Remove", role: .destructive) {
-                                    slack.removeList(list.id)
-                                    store.didConnect(.slack)
-                                }
-                                .buttonStyle(.borderless)
-                            }
+                        Text(SlackConnector.remindersNeeded.replacingOccurrences(of: " Allow it in Settings › Slack.", with: ""))
+                            .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
+                        if let message {
+                            Text(message).scaledFont(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
                         }
                         HStack {
-                            TextField("List link", text: $listLink, prompt: Text("https://…slack.com/lists/…"))
-                                .onSubmit { Task { await addList(slack) } }
-                            Button("Add") { Task { await addList(slack) } }
-                                .disabled(busy || listLink.isEmpty)
-                        }
-                        if let listMessage {
-                            Text(listMessage).scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Spacer()
+                            if slack.reminderAccess == .notDetermined {
+                                Button("Allow Reminders Access") { Task { await allowReminders(slack) } }
+                                    .keyboardShortcut(.defaultAction)
+                            } else {
+                                Button("Open Privacy Settings…") { openURL(RemindersConnector.privacySettingsURL) }
+                                Button("Check Again") {
+                                    slack.refreshAuthorization()
+                                    store.didConnect(.slack)
+                                }
+                            }
                         }
                     } header: {
-                        Text("Lists")
-                    } footer: {
-                        Text("In Slack, open a List and choose Copy link. Slack has no way for apps to list your Lists, so add each one here. To-do Lists work best: their Completed and Due date columns map to Rover's.")
-                            .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        Text("Reminders access")
                     }
+                }
 
-                    Section {
-                        Toggle("Assign new items to me", isOn: Binding(get: { slack.autoAssignToMe },
-                                                                        set: { slack.autoAssignToMe = $0 }))
-                    } footer: {
-                        Text("When an item shows up unassigned in one of your Lists, made in Rover or added in Slack, Rover assigns it to you in Slack. Items already in a List when you add it aren't changed, and neither are completed ones. This applies to every List here, so turn it off if you add a shared team List.")
-                            .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if slack.connection.isConnected {
+                    if let problem = slack.inboxProblem {
+                        Section {
+                            Label(problem, systemImage: "exclamationmark.triangle.fill")
+                                .foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
+                        }
                     }
-
-                    if !slack.lists.isEmpty { SlackShortcutSection() }
+                    SlackShortcutSection()
                 }
             }
             .formStyle(.grouped)
+            .onAppear { slack.refreshAuthorization() }
         } else {
             Form {
                 Section { Text("Sample Slack (-sampleData).").scaledFont(.caption).foregroundStyle(.secondary) }
@@ -367,26 +351,26 @@ struct SlackSettings: View {
         }
     }
 
-    private func addList(_ slack: SlackConnector) async {
-        busy = true
-        listMessage = nil
-        defer { busy = false }
+    private func allowReminders(_ slack: SlackConnector) async {
+        message = nil
         do {
-            try await slack.addList(listLink)
-            listLink = ""
+            try await slack.allowReminders()
             store.didConnect(.slack)
         } catch {
-            listMessage = SourceError.from(error, source: .slack).localizedDescription
+            message = SourceError.from(error, source: .slack).localizedDescription
         }
     }
 
-    /// The user-token scopes Rover uses, plus the message shortcut (which Slack
-    /// requires a bot user and the bot `commands` scope for; Rover never uses the bot token).
+    /// The user-token scopes Rover uses (reading messages you add, and their authors' names),
+    /// plus the message shortcut, which Slack requires a bot user and the bot `commands` scope
+    /// for; Rover never uses the bot token.
     /// Slack sends the shortcut to the rover-slack Worker (worker/), so it works any time.
+    /// Org-ready, so on Enterprise Grid it can be installed for the whole org: a
+    /// workspace-only install offers the shortcut only in that workspace's channels.
     static let manifest = """
     display_information:
       name: Rover
-      description: Shows your Slack List items in Rover and saves your changes back to them.
+      description: Adds Slack messages to Rover as tasks, linked back to the message.
     features:
       bot_user:
         display_name: Rover
@@ -395,14 +379,12 @@ struct SlackSettings: View {
         - name: Add to Rover
           type: message
           callback_id: \(SlackSettings.shortcutCallbackID)
-          description: Add this message to your Rover Slack List, assigned to you
+          description: Add this message to Rover as a Slack task
     oauth_config:
       scopes:
         bot:
           - commands
         user:
-          - lists:read
-          - lists:write
           - users:read
           - channels:history
           - groups:history
@@ -412,7 +394,7 @@ struct SlackSettings: View {
       interactivity:
         is_enabled: true
         request_url: \(SlackSettings.shortcutURL)
-      org_deploy_enabled: false
+      org_deploy_enabled: true
       socket_mode_enabled: false
       token_rotation_enabled: false
     """

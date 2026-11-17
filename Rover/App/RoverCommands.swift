@@ -35,7 +35,7 @@ struct RoverCommands: Commands {
 
             if selected?.item.messageURL != nil {
                 Button("Open Slack Message") {
-                    if let url = selected?.item.messageURL { openURL(url) }
+                    if let item = selected?.item, let url = store.messageURL(for: item) { openURL(url) }
                 }
                 .keyboardShortcut("o", modifiers: [.command, .shift])
             }

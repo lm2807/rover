@@ -1,43 +1,5 @@
 // The pieces of Rover's Slack code the shortcut needs, ported from the Swift app
-// (SlackListSchema, SlackText, SlackShortcutListener) so items are made the same way.
-
-/** Which columns of a Slack List hold the title, message link and assignee. */
-export function schema(list) {
-  const columns = (list?.list_metadata?.schema ?? [])
-    .filter((c) => c.id && c.type)
-    .map((c) => ({ id: c.id, type: c.type, name: c.name ?? "", primary: !!c.is_primary_column }));
-  const first = (...types) => {
-    for (const type of types) {
-      const column = columns.find((c) => c.type === type);
-      if (column) return column;
-    }
-  };
-  const named = (type, pattern) => columns.find((c) => c.type === type && new RegExp(pattern, "i").test(c.name));
-  const people = columns.filter((c) => c.type === "user");
-  return {
-    title: columns.find((c) => c.primary) ?? first("text", "rich_text"),
-    message: first("message"),
-    link: first("link"),
-    assignee: first("todo_assignee", "assignee") ?? named("user", "assign|owner") ?? (people.length === 1 ? people[0] : undefined),
-  };
-}
-
-const richText = (text) => [
-  { type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text }] }] },
-];
-
-/** `initial_fields` for a new item. */
-export function cells(columns, { title, messageURL, assignees }) {
-  const out = [];
-  if (columns.title) out.push({ column_id: columns.title.id, rich_text: richText(title) });
-  if (messageURL) {
-    if (columns.message) out.push({ column_id: columns.message.id, message: [messageURL] });
-    else if (columns.link)
-      out.push({ column_id: columns.link.id, link: [{ original_url: messageURL, display_as_url: false, display_name: "Slack message" }] });
-  }
-  if (assignees?.length && columns.assignee) out.push({ column_id: columns.assignee.id, user: assignees });
-  return out;
-}
+// (SlackText, SlackInbox) so both read messages and check the inbox key the same way.
 
 /** Slack's markup (<url|label>, <@U123>, &amp;) as plain text. */
 export function plain(text) {
@@ -60,10 +22,13 @@ export function title(text, limit = 200) {
   return line.length > limit ? line.slice(0, limit - 1).trimEnd() + "…" : line;
 }
 
-/** A message link built by hand, when Slack won't give one. */
-export function fallbackLink(domain, channel, ts, threadTS) {
-  if (!domain) return undefined;
-  let link = `https://${domain}.slack.com/archives/${channel}/p${ts.replace(".", "")}`;
+/**
+ * A message link built by hand, when Slack won't give one, from the workspace's address
+ * (auth.test's `url`, such as https://acme.slack.com/ or https://acme.enterprise.slack.com/).
+ */
+export function fallbackLink(base, channel, ts, threadTS) {
+  if (!base) return undefined;
+  let link = `${base.replace(/\/+$/, "")}/archives/${channel}/p${ts.replace(".", "")}`;
   if (threadTS && threadTS !== ts) link += `?thread_ts=${threadTS}&cid=${channel}`;
   return link;
 }
@@ -78,4 +43,97 @@ export async function verify(secret, timestamp, body, signature, now = Date.now(
   let diff = 0;
   for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ signature.charCodeAt(i);
   return diff === 0;
+}
+
+/**
+ * What Rover sends to read the inbox: SHA-256 of "rover-inbox:" + the Slack user token, in hex.
+ * Rover and the Worker both hold the token, so neither needs another secret, and the token
+ * itself never travels. Must match SlackInbox.key in the app.
+ */
+export async function inboxKey(token) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`rover-inbox:${token}`));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+/** Compares two strings without stopping at the first difference. */
+export function sameText(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+// Due dates offered in the shortcut's window, in the user's own time zone (from Slack).
+
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** The wall-clock date and time of `date` in time zone `tz`. */
+export function localParts(date, tz) {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: tz, hourCycle: "h23", weekday: "short",
+      year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    }).formatToParts(date).map((p) => [p.type, p.value]),
+  );
+  return { y: +parts.year, m: +parts.month, d: +parts.day, h: +parts.hour % 24, min: +parts.minute, weekday: WEEKDAYS.indexOf(parts.weekday) };
+}
+
+/** The moment it's y-m-d h:min on the clock in time zone `tz`. */
+export function zonedDate(tz, y, m, d, h, min) {
+  const wanted = Date.UTC(y, m - 1, d, h, min);
+  let t = wanted;
+  // Correct by the zone's offset at that moment; twice, so a DST change in between settles.
+  for (let i = 0; i < 2; i++) {
+    const p = localParts(new Date(t), tz);
+    t += wanted - Date.UTC(p.y, p.m - 1, p.d, p.h, p.min);
+  }
+  return new Date(t);
+}
+
+const iso = ({ y, m, d }) => `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+
+/** A due date as Rover keeps it: the day in the user's zone, and the moment (Unix seconds). */
+export function dueAt(date, tz) {
+  return { day: iso(localParts(date, tz)), time: Math.round(date.getTime() / 1000) };
+}
+
+/** "Thu, Nov 12, 3:30 PM" in the user's zone. */
+export function dueLabel(due, tz) {
+  return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    .format(new Date(due.time * 1000));
+}
+
+/**
+ * The quick choices: no due date, in an hour, in three hours, tomorrow morning and next Monday morning. Each value is
+ * "none", a due date as JSON, or {"after": seconds}, which counts from when the window is submitted.
+ */
+export function dueOptions(now, tz) {
+  const today = localParts(now, tz);
+  // 9 AM, n days from today.
+  const nineAM = (n) => {
+    const day = new Date(Date.UTC(today.y, today.m - 1, today.d + n));
+    return { day, value: JSON.stringify(dueAt(zonedDate(tz, day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 9, 0), tz)) };
+  };
+  const options = [
+    { label: "No due date", value: "none" },
+    { label: "In 1 hour", value: JSON.stringify({ after: 3600 }) },
+    { label: "In 3 hours", value: JSON.stringify({ after: 3 * 3600 }) },
+    { label: "Tomorrow, 9:00 AM", value: nineAM(1).value },
+  ];
+  // On a Sunday, tomorrow already is Monday; on a Monday, it's the one a week away.
+  const toMonday = (8 - today.weekday) % 7 || 7;
+  if (toMonday > 1) {
+    const monday = nineAM(toMonday);
+    options.push({ label: `Next Monday, ${MONTHS[monday.day.getUTCMonth()]} ${monday.day.getUTCDate()}, 9:00 AM`, value: monday.value });
+  }
+  return options;
+}
+
+/** The due date for a quick choice submitted at `now`, or undefined; "in an hour" lands on the minute. */
+export function chosenDue(value, now, tz) {
+  if (!value || value === "none") return undefined;
+  const choice = JSON.parse(value);
+  if (choice.after === undefined) return choice;
+  return dueAt(new Date(Math.round((now.getTime() + choice.after * 1000) / 60000) * 60000), tz);
 }

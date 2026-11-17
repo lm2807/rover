@@ -168,9 +168,7 @@ struct CreateTaskSheet: View {
                     Text(messageStatus).scaledFont(.caption).foregroundStyle(.secondary)
                 }
             } footer: {
-                Text(form?.supportsMessageLink == false
-                     ? "This List has no Message or Link column, so Rover can't link the item to a message."
-                     : "In Slack, choose Copy link on a message. The new List item links back to it; the message itself doesn't change.")
+                Text("In Slack, choose Copy link on a message. The Slack task links back to it and keeps the message's text; the message itself doesn't change.")
                     .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -219,7 +217,7 @@ struct CreateTaskSheet: View {
             let last = UserDefaults.rover.string(forKey: "create.lastTarget.\(source.rawValue)")
             targetID = targets.first { $0.id == last }?.id ?? targets.first?.id
             if targets.isEmpty {
-                error = source == .slack ? "Add a Slack List in Settings first." : "There's nowhere Rover can create a task in \(source.name)."
+                error = "There's nowhere Rover can create a task in \(source.name)."
             }
         } catch {
             self.error = SourceError.from(error, source: source).localizedDescription

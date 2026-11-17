@@ -108,7 +108,7 @@ private struct PhoneWelcomeView: View {
                 Image("RoverMark").resizable().scaledToFit().frame(width: 88, height: 88)
             }
         } description: {
-            Text("Your tasks from Jira, Slack Lists and Apple Reminders, together. If you've connected them in Rover on your Mac, they'll appear here through iCloud in a moment.")
+            Text("Your tasks from Jira, Slack and Apple Reminders, together. If you've connected them in Rover on your Mac, they'll appear here through iCloud in a moment.")
         } actions: {
             Button("Connect a Source") { openSettings() }
                 .buttonStyle(.borderedProminent)

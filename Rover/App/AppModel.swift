@@ -112,10 +112,12 @@ final class AppModel {
             self.slack = slack
             self.reminders = reminders
             store = TaskStore(connectors: [jira, slack, reminders], persistence: Persistence(url: Persistence.defaultURL))
-            // The message shortcut moved from Socket Mode on the Mac to the rover-slack Worker;
-            // its app-level token and List choice aren't used anymore.
+            // The message shortcut moved from Socket Mode on the Mac to the rover-slack Worker, and
+            // Slack tasks from Slack Lists to Reminders; settings for those aren't used anymore.
             Keychain.delete("slack-app-token")
-            UserDefaults.rover.removeObject(forKey: "slack.shortcutList")
+            for key in ["slack.shortcutList", "slack.lists", "slack.autoAssign", "slack.knownItems"] {
+                UserDefaults.rover.removeObject(forKey: key)
+            }
         }
         notifier = DueNotifier(isLive: !isSample && !LaunchOptions.isTesting)
         #if os(macOS)
@@ -225,7 +227,8 @@ final class AppModel {
         remindersDebounce = Task {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            await store.refresh([.reminders])
+            // Slack tasks are reminders too.
+            await store.refresh([.reminders, .slack])
         }
     }
 

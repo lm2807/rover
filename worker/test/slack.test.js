@@ -1,26 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { cells, fallbackLink, schema, title, verify } from "../src/slack.js";
-
-test("finds the title, message and assignee columns", () => {
-  const columns = schema({
-    list_metadata: {
-      schema: [
-        { id: "C1", type: "text", name: "Name", is_primary_column: true },
-        { id: "C2", type: "message", name: "Message" },
-        { id: "C3", type: "todo_assignee", name: "Assignee" },
-      ],
-    },
-  });
-  assert.equal(columns.title.id, "C1");
-  assert.equal(columns.message.id, "C2");
-  assert.equal(columns.assignee.id, "C3");
-  assert.deepEqual(cells(columns, { title: "Fix it", messageURL: "https://x.slack.com/archives/C/p1", assignees: ["U1"] }), [
-    { column_id: "C1", rich_text: [{ type: "rich_text", elements: [{ type: "rich_text_section", elements: [{ type: "text", text: "Fix it" }] }] }] },
-    { column_id: "C2", message: ["https://x.slack.com/archives/C/p1"] },
-    { column_id: "C3", user: ["U1"] },
-  ]);
-});
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, inboxKey, sameText, title, verify, zonedDate } from "../src/slack.js";
 
 test("titles come from the first line, without Slack markup", () => {
   assert.equal(title("\n  Ping <@U123> about <https://a.example|the doc> &amp; more\nsecond"), "Ping @someone about the doc & more");
@@ -28,9 +8,9 @@ test("titles come from the first line, without Slack markup", () => {
 });
 
 test("builds a message link when Slack won't", () => {
-  assert.equal(fallbackLink("acme", "C1", "1700000000.123456"), "https://acme.slack.com/archives/C1/p1700000000123456");
-  assert.equal(fallbackLink("acme", "C1", "1700000000.123456", "1699999999.000100"),
-    "https://acme.slack.com/archives/C1/p1700000000123456?thread_ts=1699999999.000100&cid=C1");
+  assert.equal(fallbackLink("https://acme.slack.com/", "C1", "1700000000.123456"), "https://acme.slack.com/archives/C1/p1700000000123456");
+  assert.equal(fallbackLink("https://acme.enterprise.slack.com/", "C1", "1700000000.123456", "1699999999.000100"),
+    "https://acme.enterprise.slack.com/archives/C1/p1700000000123456?thread_ts=1699999999.000100&cid=C1");
   assert.equal(fallbackLink(undefined, "C1", "1.2"), undefined);
 });
 
@@ -42,4 +22,39 @@ test("accepts only Slack's signature, and only when fresh", async () => {
   assert.equal(await verify(secret, "1531420618", body, signature, 1531420618), true);
   assert.equal(await verify(secret, "1531420618", body + "x", signature, 1531420618), false);
   assert.equal(await verify(secret, "1531420618", body, signature, 1531420618 + 3600), false);
+});
+
+test("the inbox key is the token's hash, as Rover computes it", async () => {
+  // The same vector is checked in the app (SlackTaskTests.inboxKeyMatchesTheWorker).
+  assert.equal(await inboxKey("xoxp-test"), "6c4c7eb6e5aeda33784070df6e84a26fddadb007580616873bc89ca73ba39363");
+  assert.notEqual(await inboxKey("xoxp-test"), await inboxKey("xoxp-other"));
+  assert.equal(sameText("abc", "abc"), true);
+  assert.equal(sameText("abc", "abd"), false);
+  assert.equal(sameText(null, "abc"), false);
+});
+
+test("quick due dates follow the user's clock", () => {
+  const tz = "America/Los_Angeles";
+  // Tuesday, Nov 10 2026, 2:15 PM in Los Angeles (22:15 UTC).
+  const tuesday = new Date(Date.UTC(2026, 10, 10, 22, 15));
+  const options = dueOptions(tuesday, tz);
+  assert.deepEqual(options.map((o) => o.label), ["No due date", "In 1 hour", "In 3 hours", "Tomorrow, 9:00 AM", "Next Monday, Nov 16, 9:00 AM"]);
+  assert.deepEqual(JSON.parse(options[3].value), { day: "2026-11-11", time: Date.UTC(2026, 10, 11, 17, 0) / 1000 });
+  assert.deepEqual(JSON.parse(options[4].value), { day: "2026-11-16", time: Date.UTC(2026, 10, 16, 17, 0) / 1000 });
+  // Sunday: tomorrow is Monday, so it isn't offered twice. Monday: the one a week away.
+  assert.equal(dueOptions(new Date(Date.UTC(2026, 10, 15, 20, 0)), tz).length, 4);
+  assert.equal(dueOptions(new Date(Date.UTC(2026, 10, 16, 17, 0)), tz).at(-1).label, "Next Monday, Nov 23, 9:00 AM");
+  // "In 3 hours" counts from submitting, rounded to the minute: 11:16 PM the same day.
+  const submitted = new Date(Date.UTC(2026, 10, 11, 4, 15, 40));
+  assert.deepEqual(chosenDue(options[2].value, submitted, tz), { day: "2026-11-10", time: Date.UTC(2026, 10, 11, 7, 16) / 1000 });
+  assert.deepEqual(chosenDue(options[3].value, submitted, tz), JSON.parse(options[3].value));
+  assert.equal(chosenDue("none", submitted, tz), undefined);
+});
+
+test("wall-clock times survive a daylight saving change", () => {
+  // 9 AM on Nov 2 2026 in Los Angeles, the day after clocks go back (UTC-8).
+  assert.equal(zonedDate("America/Los_Angeles", 2026, 11, 2, 9, 0).toISOString(), "2026-11-02T17:00:00.000Z");
+  // 9 AM on Oct 31 2026, still UTC-7.
+  assert.equal(zonedDate("America/Los_Angeles", 2026, 10, 31, 9, 0).toISOString(), "2026-10-31T16:00:00.000Z");
+  assert.equal(dueLabel(dueAt(new Date("2026-11-12T23:30:00Z"), "America/Los_Angeles"), "America/Los_Angeles"), "Thu, Nov 12, 3:30 PM");
 });

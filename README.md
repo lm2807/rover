@@ -2,7 +2,7 @@
 
 *Your tasks, wherever they live.*
 
-Rover is a personal task list for macOS and iPhone that gathers actionable items from **Jira**, **Slack Lists** and **Apple Reminders**. Each service stays the source of truth: when you complete, edit or create a task in Rover, Rover saves it in that service, and only shows it as saved once the service confirms.
+Rover is a personal task list for macOS and iPhone that gathers actionable items from **Jira**, **Slack** and **Apple Reminders**. Each service stays the source of truth: when you complete, edit or create a task in Rover, Rover saves it in that service, and only shows it as saved once the service confirms.
 
 The main window is a narrow portrait panel. Widen it past 720 pt (or choose View › Horizontal Layout, ⌥⌘2) for a sidebar + list + detail layout with the same tasks and actions. Window › Keep on Top (⌥⌘T) floats it above other windows. In the horizontal layout, the toolbar's sidebar button (or View › Hide Sidebar, ⌃⌘S) hides the sidebar; its view and source choices then move into the list header.
 
@@ -12,7 +12,7 @@ The main window is a narrow portrait panel. Widen it past 720 pt (or choose View
 
 | Question from the spec | Decision |
 |---|---|
-| What counts as a Slack task? | **Slack List items only.** See [Slack](#slack) below. |
+| What counts as a Slack task? | ~~Slack List items only.~~ Since 2026-11-10: **a message kept by Rover** as a reminder in a "Slack" Reminders list, linked back to the message. See [Slack](#slack) below. |
 | Mac panel behavior | A normal resizable window (default 380×860) with an optional Keep on Top. Size is remembered per layout. |
 | iOS | **Mac first, then iPhone (2026-11-09).** One app target for both; connections sync through iCloud. See [iPhone](#iphone). |
 | Backend / sync | **Local only.** No Rover server. Each device reads the sources directly; only connection settings and tokens sync, through iCloud. |
@@ -34,21 +34,20 @@ The main window is a narrow portrait panel. Widen it past 720 pt (or choose View
 - **Status** (Edit sheet): every transition `GET /issue/{id}/transitions` offers; one that needs a resolution becomes a choice per resolution, one that needs other fields is listed as not available here.
 
 ### Slack
-**Source-of-truth model.** Slack messages are never tasks on their own. Slack's "Later"/To-dos has no public API (only an undocumented web-client endpoint, which Rover doesn't use). Rover works with **Slack Lists** through the public Lists API (`slackLists.items.*`, Sept 2025):
+**Slack tasks (since 2026-11-10).** A Slack task is a Slack message you want to act on, kept by Rover as a reminder in a Reminders list named **"Slack"**, so it syncs between the Mac and iPhone through iCloud like any reminder. Nothing changes in Slack. Each one keeps the message's text, who wrote it and where, and a link back to the message (`reminder.url`, and the last line of the notes, so it reads well in the Reminders app too). Completing, editing or setting a due date saves to that reminder.
 
-- A **Slack List item is the task**, and Slack is its source of truth. Completing, editing or creating one changes it in the List in Slack.
-- To track a message, use New Task › Slack Lists and paste the message link. Rover creates a **List item** in the List you choose and fills its Message (or Link) column with the message link. The message itself doesn't change.
-- Rover never keeps app-only "Slack tasks". Everything it shows from Slack is a real List item.
+This replaced Slack Lists (2026-11-05 to 11-10). Adding a message to a List only copied part of its text into an item and didn't link back the way Slack's "Later" does (which has no public API), so the user chose Rover-kept tasks instead. Items in the old "Rover Tasks" List were left in Slack, not imported.
 
-Details:
-- Setup: create a Slack app from the manifest in Settings › Slack (user scopes: `lists:read`, `lists:write`, and `channels`/`groups`/`im`/`mpim:history` to read a linked message's text), install it, and paste its **User OAuth Token**.
-- **Lists are added by link** (in Slack: open the List › Copy link), because Slack has no API that lists your Lists. Lists need a paid Slack plan.
-- Columns: the primary column is the title. *Completed* is a `todo_completed` / `completed` column, or a checkbox named like "Done". *Due* is `todo_due_date` / `due_date`, or a date column named "Due". A List without a completion column is shown, but Rover disables Complete and says why.
-- **Open in Slack** opens the List: Slack doesn't document links to single List items.
-- **Assignees** (Edit sheet): Jira suggests people from `user/assignable/search` for the issue and saves with `PUT /issue/{id}/assignee`. Slack reads and writes the List's assignee column (`{"user": [ids]}`; clearing with `[]` is unconfirmed) and searches the workspace directory from `users.list`, which needs the `users:read` user scope; without it, assignees show as "Slack member".
-- **Assign new items to me** (Settings › Slack, on by default): items created in Rover, and items that appear unassigned in a List Rover has read before, are assigned to you through the normal save path. Rover remembers each List's item IDs (`slack.knownItems`), so adding a List or turning this on never reassigns what's already there; completed items are skipped.
-- **"Add to Rover" message shortcut** (Settings › Slack › Message shortcut). On any message, in Slack on the Mac or iPhone, More actions › Add to Rover creates an item in the List: title from the message's first line, Message/Link column set to the message's permalink, and assigned to you if the List has an assignee column. A reply only you see says what happened. **It's answered by a Cloudflare Worker, `rover-slack`** (`worker/`, `https://rover-slack.danberman.workers.dev`), so it works any time, even with every Rover closed. This is the one exception to "local only": the Worker keeps the Slack **signing secret** and **User OAuth Token** as Worker secrets, and acts only when the person using the shortcut is the token's owner (an internal app's shortcut shows for everyone in the workspace). The List is `LIST_ID` in `worker/wrangler.toml`.
-  - Setup: `cd worker && npm install && npm run deploy`, then `npx wrangler secret put SLACK_SIGNING_SECRET` (Slack app › Basic Information › Signing Secret) and `npx wrangler secret put SLACK_USER_TOKEN` (OAuth & Permissions › User OAuth Token). Then paste Rover's manifest (Settings › Slack › Copy Manifest) into the Slack app's App Manifest: it points Interactivity at the Worker and turns Socket Mode off. `npm test` checks the ported column, title and signature logic.
+- **Adding one:**
+  - **"Add to Rover"** message shortcut, in Slack on the Mac or iPhone (⋯ › Add to Rover; it may be under More message shortcuts…). See below.
+  - **New Task › Slack**, with a message link (Copy link in Slack): Rover reads the message's text and author with the Slack token, suggests a title from its first line, and keeps the text as the task's notes.
+  - **Share sheet** on iPhone, Siri and Tinycast work the same way (Slack has one target, "Slack").
+- **Where they live:** the "Slack" list in the account new reminders go to (iCloud, usually), made the first time it's needed. Rover finds it by name, since EventKit list IDs differ per device. The Reminders source leaves that list out. Notes Rover writes look like: message text, a blank line, `From Jane Doe in #platform`, then the link; Rover reads the channel and link back out (`SlackNote`).
+- **Access:** Slack tasks need Reminders access (Settings › Slack asks), plus the Slack token.
+- **The token** (`users:read` and `channels`/`groups`/`im`/`mpim:history`, kept in iCloud Keychain): reads a linked message's text and author, and proves to the Worker that Rover is yours (below). The manifest in Settings › Slack sets these scopes plus the shortcut.
+- **Enterprise Grid:** the manifest is org-ready (`org_deploy_enabled: true`). Install the app to the **organization** and add it to each workspace: a workspace-only install offers the shortcut only in that workspace's channels.
+- **"Add to Rover" message shortcut** (Settings › Slack › Message shortcut) is answered by a **Cloudflare Worker, `rover-slack`** (`worker/`, `https://rover-slack.danberman.workers.dev`), so it works any time, even with every Rover closed. The Worker checks Slack's signature, acts only when the person using it is the token's owner (the shortcut shows for everyone in the org), then opens a **window in Slack** (`views.open`) to confirm the title and pick a due date: No due date, In 1 hour, In 3 hours (both counted from pressing Add, to the minute), Tomorrow 9 AM, Next Monday 9 AM (not on Sundays, when that's tomorrow), or any date and time, all in your Slack time zone (`users.info` › `tz`). The message waits as `draft:<id>` (1 hour) while the window is open, since Slack's trigger for it lasts only 3 seconds; Cancel adds nothing. On Add, the Worker gets the message's permalink (or builds it from `auth.test`'s workspace URL) and author, and keeps it in its **inbox** (Workers KV `INBOX`, at most 30 days) with the due date. A reply only you see confirms it. If the window can't open, the message is added without a due date and the reply says why. On each refresh, Rover on the Mac or iPhone (or the iPhone widget) collects the inbox (`GET /inbox`), saves each message as a Slack task unless one with the same link exists, and tells the Worker (`POST /inbox/done`). Rover proves itself with `X-Rover-Inbox`: SHA-256 of `rover-inbox:` + the Slack token, which both sides already hold, so there's no other secret. This is the one exception to "local only": the Worker holds the signing secret and token as secrets, and briefly holds messages you add.
+  - Setup: `cd worker && npm install`, `npx wrangler kv namespace create INBOX` (its id goes in `wrangler.toml`), `npm run deploy`, then `npx wrangler secret put SLACK_SIGNING_SECRET` (Slack app › Basic Information › Signing Secret) and `npx wrangler secret put SLACK_USER_TOKEN` (OAuth & Permissions › User OAuth Token, the same one Rover has). `GET /check` says whether the token works and the inbox is reachable. `npm test` checks the title, link, signature and inbox-key logic.
   - Before 2026-11-09 the Mac answered the shortcut over Socket Mode, which only worked while Rover was open there.
 
 ### Apple Reminders
@@ -63,14 +62,14 @@ The same app target builds for the iPhone (`scripts/sim.sh -sampleData` runs it 
 - **Connections sync through iCloud.** Tokens are in iCloud Keychain in the shared access group `…rover.shared` (`Keychain`; the Mac's old login-Keychain items are copied over and then removed). Connection settings, the last-used projects and Quick Add sync through iCloud key-value storage (`CloudSettings`): iCloud's copy wins when both have one, and Disconnect removes it everywhere. Reminders doesn't sync: each device uses its own lists.
 - **Layout:** a native list (swipe right to complete, left to edit; pull to refresh; search), a screen per task with the Mac's detail view, the New Task and Edit sheets in an iPhone layout, and Settings with the same connection pages. Text follows Dynamic Type.
 - **Due Today widget** (`RoverWidget/`): overdue and due-today tasks on the Home and Lock Screens. It shows the newer of the app's copy and its own fetch (every 30 minutes and just after midnight), and keeps its own file (`widget.json`) so it never writes over the app's unsaved changes. The circle completes a task the way the app does; when Jira wants a choice, it says so and tapping the task opens Rover (`rover://task/<source>/<id>`).
-- **Share sheet** (`RoverShare/`): shared text or a link becomes a task. The link goes into the Jira description, the reminder's URL, or a Slack List's message column (Slack message links only).
+- **Share sheet** (`RoverShare/`): shared text or a link becomes a task. The link goes into the Jira description, the reminder's URL, or a Slack task (a Slack message link becomes its message link).
 - **Siri:** "Add a task in Rover" (also "Add a Rover task", "New Rover task", "Add a Jira task in Rover"…). Siri asks what the task is and adds it where **Settings › Quick Add** points (Jira's IT project unless changed), then says the new key. It's an App Intent (`AddTaskIntent`), so it's in Shortcuts on the Mac too.
 - **Not on iPhone:** the Tinycast endpoint. (Slack's Add to Rover works from the Slack iPhone app through the Worker.)
 - The extensions compile the app's `Model`, `Sources` and `Sync` folders in (no framework); `TaskCreator` is the one create path for Tinycast, Siri and the share sheet.
 
 ## Adding tasks from Tinycast
 
-**Add Rover Task** is a Tinycast extension (source in `TinycastExtension/`). In Tinycast, type a task and press **Tab**: a form opens with the text as its title, **Service** set to Jira and **Project** set to Information Technology (IT). Any dropdowns the project takes appear below it (IT's **Effort (IT)**, 💪 to 💪💪💪💪💪, optional and blank by default); ⌘↵ adds it. Slack Lists and Apple Reminders show a List picker instead.
+**Add Rover Task** is a Tinycast extension (source in `TinycastExtension/`). In Tinycast, type a task and press **Tab**: a form opens with the text as its title, **Service** set to Jira and **Project** set to Information Technology (IT). Any dropdowns the project takes appear below it (IT's **Effort (IT)**, 💪 to 💪💪💪💪💪, optional and blank by default); ⌘↵ adds it. Slack and Apple Reminders show a List picker instead (Slack's only list is "Slack").
 
 - **How it reaches Rover:** while Rover is open it listens on `127.0.0.1:51735` (loopback only, `Rover/Sync/TaskInbox.swift`). `GET /v1/targets` lists each connected service's projects or lists; `GET /v1/form?source=&target=` lists that target's dropdowns; `POST /v1/tasks` with `{"source", "target", "title", "choices": {field: option}}` creates the task through the same path as New Task (remembered or "Task" issue type, refusing a missing required dropdown or when the type needs fields Rover can't fill) and answers only once the service has confirmed it.
 - **Who may call it:** requests need an `X-Rover-Client` header, no `Origin` and a `Host` of `127.0.0.1` or `localhost` on that port. A web page can't send that header without a preflight Rover never answers, so websites can't create tasks. The extension never sees a Jira or Slack token.
@@ -78,8 +77,8 @@ The same app target builds for the iPhone (`scripts/sim.sh -sampleData` runs it 
 - **Build and install:** `cd TinycastExtension && npm install && npm run build`, then in Tinycast choose Settings › Extensions › Add from folder › `dist` (or copy `dist/` to `~/Library/Application Support/com.tinycast.app.custom/extensions/rover/`). `-apiPort 51736` serves the endpoint from a sample-data build too.
 
 ## Sync behavior
-- **Identity:** each task is `source + the source's stable ID` (Jira issue ID, `listID/rowID`, reminder identifier), so refetching updates rows instead of duplicating them.
-- **Refresh:** on launch; every 5 min while open (5/15/30/manual in Settings); when Rover comes back to the front after ≥1 min; on ⌘R. Jira and Slack don't push changes, so their edits appear on the next refresh. Reminders updates immediately.
+- **Identity:** each task is `source + the source's stable ID` (Jira issue ID, reminder identifier for Slack tasks and reminders), so refetching updates rows instead of duplicating them.
+- **Refresh:** on launch; every 5 min while open (5/15/30/manual in Settings); when Rover comes back to the front after ≥1 min; on ⌘R. Jira doesn't push changes, so its edits appear on the next refresh, which is also when Rover collects messages from Slack's shortcut. Reminders and Slack tasks update immediately.
 - **Writes:** every change is stored as a *pending write* (on disk too) and shown as "Saving to Jira…". Before writing, Rover re-reads the item from the source:
   - If the source changed **the same field** since your edit, Rover shows a **conflict** (Keep Mine / Use Jira's) and overwrites nothing.
   - If the source changed other fields, those are kept and your change is applied.
@@ -126,11 +125,10 @@ RoverTests       sync engine, views, Jira/Slack/Reminders mapping
 
 ## Status
 
-Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 77 unit tests.
+Built and verified with sample data (screenshots of portrait, horizontal, light/dark, sync states, edit/create sheets, settings) and 71 unit tests.
 
 **Not yet exercised against live accounts**, and worth checking on first connect:
-- Slack shortcut: filling a to-do List's built-in Assignee column with `{"user": [id]}` (Slack documents that shape for people columns, not for `todo_assignee`). If Slack rejects it, Rover adds the item unassigned and says so. Also unconfirmed: the Socket Mode envelope type for message shortcuts (Rover handles any envelope by its payload type).
-- Slack: writing a `todo_completed` cell as `{"checkbox": true}`, and clearing a due date with `"date": []`. Slack documents neither, so if Slack rejects them, Rover shows Slack's error instead of pretending.
+- Slack tasks: the shortcut's inbox round trip (Worker → Rover → Reminders), and Reminders showing the link in the notes. Two devices collecting at the same moment could both save a message before either sees the other's; the second refresh doesn't add more.
 - Jira: transitions and create flows on your real projects' workflows.
 - Reminders: the `x-apple-reminderkit://` deep link that opens a specific reminder isn't a documented URL scheme.
 

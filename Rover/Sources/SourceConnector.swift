@@ -6,7 +6,7 @@ import Foundation
 protocol SourceConnector: AnyObject {
     var kind: SourceKind { get }
     var connection: ConnectionState { get }
-    /// A partial problem from the last fetch that didn't stop it (one Slack List unreadable).
+    /// A partial problem from the last fetch that didn't stop it (Slack's shortcut inbox unreachable).
     var warning: String? { get }
 
     /// Every item Rover should show: open ones, plus ones completed recently.
@@ -29,7 +29,7 @@ protocol SourceConnector: AnyObject {
     func people(matching query: String, for item: TaskItem) async throws -> [Person]
     /// You, as this source knows you (for "Assign to Me").
     func currentPerson() async -> Person?
-    /// Changes Rover should make on its own after a fetch (Slack: assign new items to you).
+    /// Changes Rover should make on its own after a fetch.
     func automaticChanges() async -> [TaskID: TaskChange]
 
     /// The ways to complete the item, asked before completing so Rover can ask you first

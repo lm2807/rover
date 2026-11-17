@@ -64,16 +64,17 @@ struct TaskDetails: View {
                 if let assignees = item.assignees {
                     row("Assignee", assignees.isEmpty ? "Unassigned" : ListFormatter.localizedString(byJoining: assignees.map(\.name)))
                 }
-                if let container = item.container { row(source.containerNoun.capitalized, container) }
+                if let container = item.container { row(source == .slack ? "Channel" : source.containerNoun.capitalized, container) }
                 row("Due", item.due.map { DueLabel.text(for: $0, today: .today(), overdue: false) } ?? "None")
                 if let updated = item.sourceUpdatedAt {
-                    row("Changed", "\(updated.formatted(.relative(presentation: .named))) in \(source.name)")
+                    // Slack tasks are reminders: they change in Reminders, not in Slack.
+                    row("Changed", "\(updated.formatted(.relative(presentation: .named))) in \(source == .slack ? "Reminders" : source.name)")
                 }
             }
             .scaledFont(compact ? .caption : .callout)
 
             if source == .slack {
-                Text("A Slack List item. Changes are saved to the List in Slack.")
+                Text("A Slack task, kept in the Slack list in Reminders. Changes are saved there; the message in Slack doesn't change.")
                     .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -103,9 +104,9 @@ struct TaskDetails: View {
             if let url = item.openURL {
                 Button("Open in \(source)", systemImage: "arrow.up.forward.app") { openURL(url) }
             }
-            if let message = item.messageURL {
+            if let message = store.messageURL(for: item) {
                 Button("Open Message", systemImage: "text.bubble") { openURL(message) }
-                    .help("Open the Slack message this item links to")
+                    .help("Open the Slack message this task links to")
             }
         }
         .scaledFont(compact ? .callout : .body)

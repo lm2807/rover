@@ -22,20 +22,15 @@ nonisolated struct SlackMessageLink: Hashable, Sendable {
         threadTS = URLComponents(url: url, resolvingAgainstBaseURL: false)?
             .queryItems?.first { $0.name == "thread_ts" }?.value
     }
-}
 
-/// A Slack List link (https://acme.slack.com/lists/T0123/F0456) or a bare List ID (F0456).
-nonisolated enum SlackListLink {
-    static func listID(from string: String) -> String? {
-        let trimmed = string.trimmingCharacters(in: .whitespacesAndNewlines)
-        let isListID = { (value: String) in
-            value.hasPrefix("F") && value.count >= 8 && value.allSatisfy { $0.isLetter || $0.isNumber }
-        }
-        if isListID(trimmed) { return trimmed }
-        guard let url = URL(string: trimmed), url.host()?.hasSuffix("slack.com") == true else { return nil }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard let index = parts.firstIndex(of: "lists") else { return nil }
-        return parts[(index + 1)...].first(where: isListID)
+    /// The same message as a link for the Slack app: slack://channel?team=…&id=…&message=…
+    func appURL(team: String) -> URL? {
+        var components = URLComponents()
+        components.scheme = "slack"
+        components.host = "channel"
+        components.queryItems = [.init(name: "team", value: team), .init(name: "id", value: channel), .init(name: "message", value: ts)]
+            + (threadTS.map { [.init(name: "thread_ts", value: $0)] } ?? [])
+        return components.url
     }
 }
 

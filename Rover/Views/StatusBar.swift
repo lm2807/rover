@@ -85,7 +85,7 @@ struct WelcomeView: View {
                     .scaledFont(.title3)
                     .foregroundStyle(.secondary)
             }
-            Text("Connect Jira, Slack Lists or Apple Reminders to see their tasks together. Each one stays the source of truth: when you change a task here, Rover saves it there.")
+            Text("Connect Jira, Slack or Apple Reminders to see their tasks together. Each one stays the source of truth: when you change a task here, Rover saves it there.")
                 .multilineTextAlignment(.center)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)

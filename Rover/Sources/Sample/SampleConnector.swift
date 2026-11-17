@@ -55,6 +55,7 @@ final class SampleConnector: SourceConnector {
     }
 
     func createTargets() async throws -> [CreateTarget] {
+        if kind == .slack { return [CreateTarget(source: .slack, id: "Slack", name: "Slack")] }
         let names = Set(items.values.compactMap(\.container)).sorted()
         return names.map { CreateTarget(source: kind, id: $0, name: $0) }
     }
@@ -130,7 +131,7 @@ final class SampleConnector: SourceConnector {
     }
 
     func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
-        CreateForm(supportsDue: true, supportsDueTime: kind == .reminders, supportsMessageLink: kind == .slack,
+        CreateForm(supportsDue: true, supportsDueTime: kind != .jira, supportsMessageLink: kind == .slack,
                    note: kind == .jira ? "Assigned to you." : nil,
                    choices: kind == .jira ? [Self.effort] : [])
     }
@@ -141,7 +142,7 @@ final class SampleConnector: SourceConnector {
         let item = TaskItem(id: TaskID(source: kind, itemID: "new-\(nextID)"), title: task.title, due: task.due,
                             container: task.target.name, reference: kind == .jira ? "NEW-\(nextID)" : nil,
                             messageURL: task.messageURL, sourceUpdatedAt: .now,
-                            capabilities: Capabilities(dueTime: kind == .reminders))
+                            capabilities: Capabilities(dueTime: kind != .jira))
         items[item.id] = item
         return item
     }
@@ -171,12 +172,12 @@ enum SampleData {
                      openURL: URL(string: "https://example.atlassian.net/browse/\(key)"), sourceUpdatedAt: ago(updated),
                      capabilities: Capabilities(dueTime: false))
         }
-        func slack(_ id: Int, _ title: String, due: Due? = nil, message: Bool = false, done: Bool = false, updated: Double) -> TaskItem {
-            TaskItem(id: TaskID(source: .slack, itemID: "F0SAMPLE/Rec\(id)"), title: title, isCompleted: done, completedAt: done ? ago(5) : nil,
-                     due: due, container: "Team to-dos", assignees: id == 2 ? [SampleConnector.people[1]] : id == 3 ? [] : [SampleConnector.me],
-                     openURL: URL(string: "https://example.slack.com/lists/T0SAMPLE/F0SAMPLE"),
-                     messageURL: message ? URL(string: "https://example.slack.com/archives/C0SAMPLE/p1762300000000100") : nil,
-                     sourceUpdatedAt: ago(updated), capabilities: Capabilities(dueTime: false))
+        func slack(_ id: Int, _ title: String, _ channel: String?, due: Due? = nil, notes: String? = nil, done: Bool = false, updated: Double) -> TaskItem {
+            TaskItem(id: TaskID(source: .slack, itemID: "S\(id)"), title: title, isCompleted: done, completedAt: done ? ago(5) : nil,
+                     due: due, container: channel.map { "#\($0)" }, notes: notes,
+                     messageURL: URL(string: "https://example.slack.com/archives/C0SAMPLE\(id)/p176230000000010\(id)"),
+                     sourceUpdatedAt: ago(updated),
+                     capabilities: Capabilities(dueTime: true, editAssignee: .no("Slack tasks aren't assigned to anyone.")))
         }
         func reminder(_ id: Int, _ title: String, _ list: String, due: Due? = nil, done: Bool = false, notes: String? = nil, updated: Double) -> TaskItem {
             TaskItem(id: TaskID(source: .reminders, itemID: "R\(id)"), title: title, isCompleted: done, completedAt: done ? ago(20) : nil,
@@ -211,10 +212,11 @@ enum SampleData {
             CompletionChoice(id: "31", label: "Done · Won't Do", detail: "10001"),
         ]
         let slackSource = SampleConnector(kind: .slack, items: [
-            slack(1, "Send the onsite agenda to facilities", due: due(0), message: true, updated: 2),
-            slack(2, "Follow up on the conference room booking issue", message: true, updated: 26),
-            slack(3, "Collect feedback on the new laptop setup", due: due(5), updated: 4),
-            slack(4, "Share notes from Tuesday's planning", done: true, updated: 5),
+            slack(1, "Send the onsite agenda to facilities", "facilities", due: due(0),
+                  notes: "Can you send the onsite agenda to facilities by end of day? They need the room counts.", updated: 2),
+            slack(2, "Follow up on the conference room booking issue", "it-help", updated: 26),
+            slack(3, "Collect feedback on the new laptop setup", nil, due: due(5), updated: 4),
+            slack(4, "Share notes from Tuesday's planning", "platform", done: true, updated: 5),
         ])
         let remindersSource = SampleConnector(kind: .reminders, items: [
             reminder(1, "Call the dentist", "Personal", due: due(-2), updated: 70),

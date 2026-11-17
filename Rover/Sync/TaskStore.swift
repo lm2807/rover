@@ -61,6 +61,12 @@ final class TaskStore {
 
     func connector(for kind: SourceKind) -> (any SourceConnector)? { connectors[kind] }
 
+    /// Where Open Message goes: straight into the Slack app when it's installed, else the web link.
+    func messageURL(for item: TaskItem) -> URL? {
+        guard let url = item.messageURL else { return nil }
+        return (connectors[.slack] as? SlackConnector)?.appURL(forMessage: url) ?? url
+    }
+
     var connectedSources: [SourceKind] {
         SourceKind.allCases.filter { connectors[$0]?.connection.isConnected == true }
     }

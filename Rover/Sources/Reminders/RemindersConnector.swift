@@ -4,7 +4,8 @@ import Observation
 
 /// Apple Reminders through EventKit, on this Mac. macOS has no narrower
 /// permission than full access for reminders, so Rover asks for that, and
-/// only after you choose Connect.
+/// only after you choose Connect. The "Slack" list is left out: its reminders
+/// are Slack tasks (see SlackConnector).
 @MainActor
 @Observable
 final class RemindersConnector: SourceConnector {
@@ -38,7 +39,7 @@ final class RemindersConnector: SourceConnector {
         guard enabled else { return .notConnected }
         switch authorization {
         case .fullAccess:
-            let lists = store.calendars(for: .reminder)
+            let lists = calendars
             let shown = lists.filter { !excludedLists.contains($0.calendarIdentifier) }.count
             return .connected(account: shown == lists.count ? "All lists on this Mac" : "\(shown) of \(lists.count) lists")
         case .notDetermined:
@@ -86,7 +87,7 @@ final class RemindersConnector: SourceConnector {
 
     var allLists: [ReminderList] {
         guard authorization == .fullAccess else { return [] }
-        return store.calendars(for: .reminder)
+        return calendars
             .map { ReminderList(id: $0.calendarIdentifier, title: $0.title, account: $0.source?.title ?? "Other",
                                 isWritable: $0.allowsContentModifications,
                                 isIncluded: !excludedLists.contains($0.calendarIdentifier)) }
@@ -100,6 +101,11 @@ final class RemindersConnector: SourceConnector {
 
     // MARK: - Reading
 
+    /// Every list but Slack's.
+    private var calendars: [EKCalendar] {
+        store.calendars(for: .reminder).filter { !SlackConnector.isSlackList($0) }
+    }
+
     private func requireAccess() throws {
         refreshAuthorization()
         guard authorization == .fullAccess else { throw SourceError.unauthorized(.reminders, Self.deniedMessage) }
@@ -107,7 +113,7 @@ final class RemindersConnector: SourceConnector {
 
     func fetchAll() async throws -> [TaskItem] {
         try requireAccess()
-        let calendars = store.calendars(for: .reminder).filter { !excludedLists.contains($0.calendarIdentifier) }
+        let calendars = calendars.filter { !excludedLists.contains($0.calendarIdentifier) }
         guard !calendars.isEmpty else { return [] }
         let open = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: calendars)
         let done = store.predicateForCompletedReminders(withCompletionDateStarting: .now.addingTimeInterval(-14 * 24 * 3600),
@@ -185,7 +191,7 @@ final class RemindersConnector: SourceConnector {
     func createTargets() async throws -> [CreateTarget] {
         try requireAccess()
         let defaultID = store.defaultCalendarForNewReminders()?.calendarIdentifier
-        return store.calendars(for: .reminder)
+        return calendars
             .filter(\.allowsContentModifications)
             .sorted { ($0.calendarIdentifier == defaultID ? 0 : 1, $0.title) < ($1.calendarIdentifier == defaultID ? 0 : 1, $1.title) }
             .map { CreateTarget(source: .reminders, id: $0.calendarIdentifier, name: $0.title) }

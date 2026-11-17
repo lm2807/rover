@@ -8,7 +8,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
     var isCompleted: Bool
     var completedAt: Date?
     var due: Due?
-    /// Jira project, Reminders list or Slack List name.
+    /// Jira project, Reminders list, or a Slack task's channel ("#platform").
     var container: String?
     var containerID: String?
     /// A short source reference, such as a Jira issue key ("PLAT-412").
@@ -23,7 +23,7 @@ nonisolated struct TaskItem: Identifiable, Codable, Hashable, Sendable {
     var notes: String?
     /// Where "Open in …" goes: a web page, or an app URL (Reminders).
     var openURL: URL?
-    /// The Slack message a List item links back to, when it has one.
+    /// The Slack message a Slack task links back to, when it has one.
     var messageURL: URL?
     /// When the source last changed this item, used to spot edits made elsewhere.
     var sourceUpdatedAt: Date?
@@ -204,7 +204,7 @@ nonisolated struct CompletionChoice: Codable, Hashable, Sendable, Identifiable {
     var detail: String?
 }
 
-/// Where a new task can go: a Jira project, a Reminders list, a Slack List.
+/// Where a new task can go: a Jira project, a Reminders list, or Slack (one place: its Reminders list).
 nonisolated struct CreateTarget: Codable, Hashable, Sendable, Identifiable {
     var source: SourceKind
     var id: String
@@ -256,7 +256,7 @@ nonisolated struct NewTask: Hashable, Sendable {
     var title: String
     var due: Due?
     var messageURL: URL?
-    /// Slack user IDs to assign, when the List has an assignee column.
+    /// People to assign, by the source's IDs.
     var assigneeIDs: [String] = []
     /// Picked options by `CreateChoice` ID.
     var choices: [String: String] = [:]

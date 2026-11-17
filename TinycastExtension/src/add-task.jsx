@@ -228,7 +228,7 @@ export default function AddRoverTask(props) {
       />
       <Form.Dropdown id="service" title="Service" value={service} onChange={setService}>
         <Form.Dropdown.Item value="jira" title="Jira" icon={SERVICE_ICONS.jira} />
-        <Form.Dropdown.Item value="slack" title="Slack Lists" icon={SERVICE_ICONS.slack} />
+        <Form.Dropdown.Item value="slack" title="Slack" icon={SERVICE_ICONS.slack} />
         <Form.Dropdown.Item value="reminders" title="Apple Reminders" icon={SERVICE_ICONS.reminders} />
       </Form.Dropdown>
       {source?.targets?.length ? (

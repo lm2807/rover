@@ -40,7 +40,7 @@ struct TasksProvider: TimelineProvider {
         TaskItem(id: TaskID(source: .jira, itemID: "1"), title: "Rotate staging TLS certificates", due: Due(day: .today()),
                  container: "Platform", reference: "PLAT-412"),
         TaskItem(id: TaskID(source: .reminders, itemID: "2"), title: "Call the dentist", due: Due(day: .today()), container: "Personal"),
-        TaskItem(id: TaskID(source: .slack, itemID: "3"), title: "Send the onsite agenda", due: Due(day: .today()), container: "Team to-dos"),
+        TaskItem(id: TaskID(source: .slack, itemID: "3"), title: "Send the onsite agenda", due: Due(day: .today()), container: "#facilities"),
     ]
 }
 
@@ -51,7 +51,7 @@ struct TasksWidget: Widget {
                 .containerBackground(for: .widget) { Theme.surface }
         }
         .configurationDisplayName("Due Today")
-        .description("Overdue tasks and tasks due today from Jira, Slack Lists and Reminders. Tap the circle to complete one.")
+        .description("Overdue tasks and tasks due today from Jira, Slack and Reminders. Tap the circle to complete one.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryCircular, .accessoryInline])
     }
 }

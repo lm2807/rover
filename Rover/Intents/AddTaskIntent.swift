@@ -8,7 +8,7 @@ enum RoverService: String, AppEnum {
     static let typeDisplayRepresentation = TypeDisplayRepresentation(name: "Service")
     static let caseDisplayRepresentations: [RoverService: DisplayRepresentation] = [
         .jira: DisplayRepresentation(title: "Jira", synonyms: ["Jira ticket", "Jira issue", "ticket"]),
-        .slack: DisplayRepresentation(title: "Slack Lists", synonyms: ["Slack", "Slack list"]),
+        .slack: DisplayRepresentation(title: "Slack", synonyms: ["Slack task", "Slack tasks"]),
         .reminders: DisplayRepresentation(title: "Apple Reminders", synonyms: ["Reminders", "reminder"]),
     ]
 
@@ -19,7 +19,7 @@ enum RoverService: String, AppEnum {
 /// points (Settings › Quick Add; Jira's IT project unless changed) and says what it made.
 struct AddTaskIntent: AppIntent {
     static let title: LocalizedStringResource = "Add Task"
-    static let description = IntentDescription("Adds a task to Jira, Slack Lists or Apple Reminders through Rover, in the project or list set in Rover's Quick Add settings.")
+    static let description = IntentDescription("Adds a task to Jira, Slack or Apple Reminders through Rover, in the project or list set in Rover's Quick Add settings.")
 
     @Parameter(title: "Task", requestValueDialog: "What's the task?")
     var title: String

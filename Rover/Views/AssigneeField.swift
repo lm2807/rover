@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// Who a task is assigned to, with a search that suggests people as you type
-/// (Jira's assignable users for the issue, or Slack's member directory).
+/// (Jira's assignable users for the issue).
 struct AssigneeField: View {
     let source: SourceKind
     /// Who the source has assigned now.
@@ -64,7 +64,7 @@ struct AssigneeField: View {
             }
         } footer: {
             if original.count > 1 && support.isSupported {
-                Text("\(original.count) people are assigned in Slack. Choosing someone replaces them all.")
+                Text("\(original.count) people are assigned. Choosing someone replaces them all.")
                     .scaledFont(.caption).foregroundStyle(.secondary)
             }
         }

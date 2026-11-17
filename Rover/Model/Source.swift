@@ -19,7 +19,7 @@ nonisolated enum SourceKind: String, Codable, CaseIterable, Identifiable, Sendab
     var fullName: String {
         switch self {
         case .jira: "Jira"
-        case .slack: "Slack Lists"
+        case .slack: "Slack"
         case .reminders: "Apple Reminders"
         }
     }

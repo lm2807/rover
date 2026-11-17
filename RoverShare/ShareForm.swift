@@ -107,8 +107,8 @@ struct ShareForm: View {
         case .jira: "The link goes in the issue's description."
         case .reminders: "The link is saved with the reminder."
         case .slack: shared.link.flatMap { SlackMessageLink($0.absoluteString) } != nil
-            ? "The List item links to this message, if the List has a Message or Link column."
-            : "Slack Lists only keep links to Slack messages, so this link isn't saved."
+            ? "The Slack task links to this message."
+            : "The link is saved with the Slack task."
         }
     }
 

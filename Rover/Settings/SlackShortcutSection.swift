@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// "Add to Rover" in Slack's message menu, on any device, any time. Slack sends the shortcut to
-/// the rover-slack Worker (worker/), which adds the message to the Slack List set in its config,
-/// linked back and assigned to you. This section explains the one-time setup and checks the Worker.
+/// the rover-slack Worker (worker/), which keeps the message until Rover collects it as a Slack
+/// task. This section explains the one-time setup and checks the Worker.
 struct SlackShortcutSection: View {
     @Environment(\.openURL) private var openURL
     @State private var copied = false
@@ -16,7 +16,7 @@ struct SlackShortcutSection: View {
         Section {
             statusLabel
             VStack(alignment: .leading, spacing: 6) {
-                Text("In Slack, on a message choose More actions (⋯ on the Mac, press and hold on iPhone), then Add to Rover. It goes to your Slack List, linked back to the message and assigned to you.")
+                Text("In Slack, on a message choose More actions (⋯ on the Mac, press and hold on iPhone), then Add to Rover. It becomes a Slack task, linked back to the message, the next time Rover refreshes on your Mac or iPhone.")
                 Text("Setup, once: in your Rover Slack app, open App Manifest, replace it with Rover's, save, and reinstall the app when Slack asks.")
                 HStack {
                     Button(copied ? "Copied" : "Copy Manifest") {
@@ -32,7 +32,7 @@ struct SlackShortcutSection: View {
         } header: {
             Text("Message shortcut")
         } footer: {
-            Text("A small Cloudflare Worker answers the shortcut, so it works even when Rover isn't open. It keeps your Slack token as a secret, and only acts for you, even though Slack shows the shortcut to everyone in the workspace.")
+            Text("A small Cloudflare Worker answers the shortcut, so it works even when Rover isn't open. It holds each message until Rover collects it (at most 30 days), keeps your Slack token as a secret, and only acts for you, even though Slack shows the shortcut to everyone in the org.")
                 .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .task { await check() }

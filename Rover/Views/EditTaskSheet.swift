@@ -25,7 +25,7 @@ struct EditTaskSheet: View {
 
     private var task: DisplayTask? { store.task(id) }
     private var caps: Capabilities { capabilities ?? task?.item.capabilities ?? .all }
-    private var kindName: String { id.source == .jira ? "Issue" : id.source == .slack ? "List Item" : "Reminder" }
+    private var kindName: String { id.source == .jira ? "Issue" : id.source == .slack ? "Slack Task" : "Reminder" }
 
     var body: some View {
         layout.task { await load(task) }

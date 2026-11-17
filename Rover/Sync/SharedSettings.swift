@@ -34,7 +34,7 @@ final class CloudSettings {
     /// Reminders (lists differ per device) or window and text size.
     static let keys: Set<String> = [
         "jira.site", "jira.email", "jira.accountID", "jira.displayName", "jira.filter", "jira.hiddenTypes",
-        "slack.workspace", "slack.user", "slack.userID", "slack.lists", "slack.autoAssign", "slack.knownItems",
+        "slack.workspace", "slack.user", "slack.userID", "slack.teamID",
         "create.lastSource", "quickAdd.source",
     ]
     /// Families of settings, such as the last project used per source.
