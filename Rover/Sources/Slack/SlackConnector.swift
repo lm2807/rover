@@ -28,6 +28,9 @@ final class SlackConnector: SourceConnector {
     }
 
     private static let tokenAccount = "slack-user-token"
+    /// This iPhone gets due alerts for Slack tasks pushed by the Worker, so Rover doesn't schedule its own.
+    /// Per device (not synced): the Mac keeps alerting by itself.
+    nonisolated static let pushesKey = "slack.pushesDueAlerts"
     private let defaults: UserDefaults
     private let http: HTTP
     private var token: String? {
@@ -90,6 +93,7 @@ final class SlackConnector: SourceConnector {
     /// Forgets the token. Slack tasks stay in the Worker.
     func disconnect() {
         Keychain.delete(Self.tokenAccount)
+        defaults.removeObject(forKey: Self.pushesKey)
         token = nil
         workspace = nil
         userName = nil
@@ -156,11 +160,39 @@ final class SlackConnector: SourceConnector {
                 importProblem = "Rover couldn't move your Slack tasks out of the Slack list in Reminders yet; it'll try again. \(SourceError.from(error, source: .slack).localizedDescription)"
             }
         }
-        return try await server.all().map(Self.item(from:))
+        return try await server.all().map(item(from:))
     }
 
     func fetch(_ id: TaskID) async throws -> TaskItem? {
-        try await server().task(id.itemID).map(Self.item(from:))
+        try await server().task(id.itemID).map(item(from:))
+    }
+
+    /// The task, marked as alerting by itself when the Worker pushes this iPhone its due alerts.
+    private func item(from task: SlackTaskRecord) -> TaskItem {
+        var item = Self.item(from: task)
+        if defaults.bool(forKey: Self.pushesKey) { item.alertsItself = true }
+        return item
+    }
+
+    // MARK: - Push
+
+    /// Gives the Worker this iPhone's push token (from APNs) and time zone, so it alerts when a
+    /// Slack task comes due even if Rover here hasn't run since the task was added.
+    func registerDevice(_ deviceToken: Data) async {
+        guard let server = try? server() else { return }
+        let hex = deviceToken.map { String(format: "%02x", $0) }.joined()
+        #if DEBUG
+        let environment = "sandbox"
+        #else
+        let environment = "production"   // The Worker switches to the sandbox when Apple says so.
+        #endif
+        do {
+            try await server.registerDevice(token: hex, environment: environment, timeZone: TimeZone.current.identifier)
+            defaults.set(true, forKey: Self.pushesKey)
+        } catch {
+            // Rover keeps scheduling its own alerts for Slack tasks until this works.
+            defaults.set(false, forKey: Self.pushesKey)
+        }
     }
 
     nonisolated static func item(from task: SlackTaskRecord) -> TaskItem {

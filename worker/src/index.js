@@ -33,9 +33,13 @@ export default {
       ]) {
         result[name] = await call().then(() => "ok", (error) => error.code ?? "error");
       }
-      return Response.json(result, { status: Object.values(result).every((r) => r === "ok") ? 200 : 503 });
+      // Whether alerts can be pushed, to how many iPhones, and when the next is due (not part of ok).
+      const push = await tasks(env).pushes().catch(() => ({}));
+      result.push = { key: env.APNS_KEY && env.APNS_KEY_ID ? "ok" : "missing", ...push };
+      const ok = [result.token, result.drafts, result.tasks].every((r) => r === "ok");
+      return Response.json(result, { status: ok ? 200 : 503 });
     }
-    if (url.pathname === "/live" || url.pathname === "/tasks" || url.pathname.startsWith("/tasks/")) return rover(request, url, env);
+    if (["/live", "/tasks", "/devices"].includes(url.pathname) || url.pathname.startsWith("/tasks/")) return rover(request, url, env);
     if (request.method !== "POST" || url.pathname !== "/slack/interactivity") return new Response("Not found", { status: 404 });
 
     const body = await request.text();
@@ -78,6 +82,7 @@ function tasks(env) {
  *   GET /tasks/<id>            one task, or 404
  *   PATCH /tasks/<id>          {title?, due? (null clears it), completed?}
  *   GET /live                  a WebSocket that says "changed" when any task does
+ *   PUT /devices               {token, environment, platform, timeZone}: push due alerts to this iPhone
  */
 async function rover(request, url, env) {
   if (!env.SLACK_USER_TOKEN || !sameText(request.headers.get("x-rover-key"), await roverKey(env.SLACK_USER_TOKEN))) {
@@ -85,6 +90,10 @@ async function rover(request, url, env) {
   }
   const store = tasks(env);
   if (url.pathname === "/live") return store.fetch(request);
+  if (url.pathname === "/devices" && request.method === "PUT") {
+    const result = await store.register(await body(request));
+    return result.error ? Response.json(result, { status: 400 }) : Response.json(result);
+  }
   if (url.pathname === "/tasks") {
     if (request.method === "GET") {
       await moveInbox(env, store);

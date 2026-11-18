@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { changedRow, newRow, wire } from "../src/tasks.js";
+import { alertAt, changedRow, newRow, wire, withAlert } from "../src/tasks.js";
 
 const NOW = 1794950000;
 
@@ -49,4 +49,29 @@ test("changes apply only the fields sent", () => {
 
   assert.ok(changedRow(row, { title: "" }, NOW).error);
   assert.ok(changedRow(row, { completed: "yes" }, NOW).error);
+});
+
+test("announces at the due time, or 9 AM on a date-only day in your time zone", () => {
+  const timed = newRow({ title: "x", due: { day: "2026-11-20", time: 1795190400 } }, "t", NOW);
+  assert.equal(alertAt(timed, "America/Los_Angeles"), 1795190400);
+  const day = newRow({ title: "x", due: { day: "2026-11-20" } }, "t", NOW);
+  assert.equal(alertAt(day, "America/Los_Angeles"), Date.UTC(2026, 10, 20, 17, 0) / 1000);
+  assert.equal(alertAt(day, "Europe/London"), Date.UTC(2026, 10, 20, 9, 0) / 1000);
+  assert.equal(alertAt(newRow({ title: "x" }, "t", NOW), "UTC"), null);
+  assert.equal(alertAt(changedRow(timed, { completed: true }, NOW), "UTC"), null);
+});
+
+test("announces each due time once, and not one already past", () => {
+  const future = withAlert(newRow({ title: "x", due: { day: "2026-11-20", time: NOW + 600 } }, "t", NOW), null, "UTC", NOW);
+  assert.equal(future.alert_at, NOW + 600);
+  assert.equal(future.alerted_at, null);
+
+  const past = withAlert(newRow({ title: "x", due: { day: "2026-11-01", time: NOW - 600 } }, "t", NOW), null, "UTC", NOW);
+  assert.equal(past.alerted_at, NOW - 600, "already past: not announced");
+
+  const announced = { ...future, alerted_at: future.alert_at };
+  assert.equal(withAlert(changedRow(announced, { title: "y" }, NOW), announced, "UTC", NOW).alerted_at, NOW + 600, "a rename doesn't announce it again");
+  const moved = withAlert(changedRow(announced, { due: { day: "2026-11-21", time: NOW + 7200 } }, NOW), announced, "UTC", NOW);
+  assert.equal(moved.alert_at, NOW + 7200);
+  assert.equal(moved.alerted_at, null, "a new time is announced");
 });

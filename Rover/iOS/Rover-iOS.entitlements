@@ -10,6 +10,10 @@
 	<array>
 		<string>$(AppIdentifierPrefix)$(ROVER_BUNDLE_PREFIX).rover.shared</string>
 	</array>
+	<!-- Due alerts for Slack tasks, pushed by the rover-slack Worker (see PushDelegate). Development:
+	     Rover is signed with an Apple Development profile, so its tokens come from Apple's sandbox. -->
+	<key>aps-environment</key>
+	<string>development</string>
 	<!-- Settings and the local copy, shared with the widget, share extension and Siri (see AppGroup). -->
 	<key>com.apple.security.application-groups</key>
 	<array>

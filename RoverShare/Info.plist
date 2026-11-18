@@ -27,5 +27,8 @@
 	<string>$(DEVELOPMENT_TEAM).$(ROVER_BUNDLE_PREFIX).rover.shared</string>
 	<key>RoverAppGroup</key>
 	<string>group.$(ROVER_BUNDLE_PREFIX).rover</string>
+	<!-- Where Slack tasks are kept (Config.xcconfig's ROVER_SLACK_WORKER; see SlackTaskServer). -->
+	<key>RoverSlackWorker</key>
+	<string>$(ROVER_SLACK_WORKER)</string>
 </dict>
 </plist>

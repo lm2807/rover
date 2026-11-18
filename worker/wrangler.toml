@@ -1,5 +1,5 @@
 # Rover's "Add to Rover" Slack message shortcut, always on (see README › Slack).
-# Secrets (wrangler secret put): SLACK_SIGNING_SECRET, SLACK_USER_TOKEN.
+# Secrets (wrangler secret put): SLACK_SIGNING_SECRET, SLACK_USER_TOKEN, APNS_KEY, APNS_KEY_ID.
 name = "rover-slack"
 main = "src/index.js"
 compatibility_date = "2026-10-01"
@@ -7,6 +7,12 @@ compatibility_date = "2026-10-01"
 # Keeps console.log lines (timings and Slack error codes only) in the Cloudflare dashboard.
 [observability]
 enabled = true
+
+# Due alerts go to the iPhone through APNs with the team's key, shared with Apollo (one key serves
+# every app in a team). Secrets: APNS_KEY (the .p8) and APNS_KEY_ID.
+[vars]
+APNS_TEAM_ID = "697LXDJ4N3"
+APNS_TOPIC = "com.danberman.rover"
 
 # Messages waiting in the shortcut's window (draft:<id>, for an hour). Until 2026-11-17 it also
 # held messages for Rover to collect (msg:<id>); GET /tasks moves any left over into SlackTasks.

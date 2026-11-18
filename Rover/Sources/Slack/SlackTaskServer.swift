@@ -115,6 +115,11 @@ struct SlackTaskServer {
         try Self.decode(try await send("tasks/\(id)", method: "PATCH", json: change).data)
     }
 
+    /// Asks the Worker to push due alerts to this iPhone. `environment` is "sandbox" or "production".
+    func registerDevice(token: String, environment: String, timeZone: String) async throws {
+        _ = try await send("devices", method: "PUT", json: ["token": token, "environment": environment, "platform": "ios", "timeZone": timeZone])
+    }
+
     /// Adds tasks moved in from elsewhere; ones already moved in (by importKey) aren't added again.
     func importTasks(_ drafts: [SlackTaskDraft]) async throws {
         _ = try await send("tasks/import", method: "POST", json: ["tasks": drafts.map(\.json)])

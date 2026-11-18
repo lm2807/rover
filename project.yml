@@ -32,6 +32,8 @@ targets:
         destinationFilters: [iOS]
       - target: RoverShare
         destinationFilters: [iOS]
+      - target: RoverNotifications
+        destinationFilters: [iOS]
     sources:
       - path: Rover
         excludes:
@@ -128,6 +130,28 @@ targets:
         TARGETED_DEVICE_FAMILY: "1"
         CODE_SIGN_STYLE: Automatic
         CODE_SIGN_ENTITLEMENTS: RoverShare/RoverShare.entitlements
+
+  # Fills in the due alerts the rover-slack Worker pushes for Slack tasks (see NotificationService).
+  RoverNotifications:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - path: RoverNotifications
+        excludes: [Info.plist, "*.entitlements"]
+      - path: Rover/Model
+      - path: Rover/Sources
+      - path: Rover/Sync
+        excludes: [TaskInbox.swift, LocalHTTP.swift]
+      - path: Rover/Theme/Theme.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(ROVER_BUNDLE_PREFIX).rover.notifications
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_FILE: RoverNotifications/Info.plist
+        INFOPLIST_KEY_CFBundleDisplayName: Rover
+        TARGETED_DEVICE_FAMILY: "1"
+        CODE_SIGN_STYLE: Automatic
+        CODE_SIGN_ENTITLEMENTS: RoverNotifications/RoverNotifications.entitlements
 
   RoverTests:
     type: bundle.unit-test

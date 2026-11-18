@@ -1,5 +1,6 @@
 // Slack tasks as the Worker keeps them: checking what Rover sends, and the shape Rover reads back.
 // Kept apart from the Durable Object (store.js) so the tests can run it under plain Node.
+import { zonedDate } from "./slack.js";
 
 // Completed tasks show in Rover for this long, like the other sources.
 export const DONE_DAYS = 14;
@@ -54,6 +55,28 @@ export function changedRow(row, change, now) {
   if (change.completed === true) next.completed_at = row.completed_at ?? now;
   if (change.completed === false) next.completed_at = null;
   return next;
+}
+
+// Tasks with a date but no time are announced at this hour on their day, as in the app (DuePlan).
+export const DATE_ONLY_HOUR = 9;
+
+/** When to announce a task (Unix seconds): its due time, or 9 AM on its day in `tz`. Null when done or undated. */
+export function alertAt(row, tz) {
+  if (row.completed_at != null || !row.due_day) return null;
+  if (row.due_time != null) return row.due_time;
+  const [y, m, d] = row.due_day.split("-").map(Number);
+  return zonedDate(tz || "UTC", y, m, d, DATE_ONLY_HOUR, 0).getTime() / 1000;
+}
+
+/**
+ * `row` with when to announce it (`alert_at`) and whether that's done (`alerted_at`, the alert
+ * time it was announced for). A time already past when it's set isn't announced, as in the app;
+ * a changed time is announced again.
+ */
+export function withAlert(row, previous, tz, now) {
+  const at = alertAt(row, tz);
+  const alerted = previous && previous.alert_at === at ? (previous.alerted_at ?? null) : (at != null && at <= now ? at : null);
+  return { ...row, alert_at: at, alerted_at: alerted };
 }
 
 function checked(input, { creating }) {

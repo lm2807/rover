@@ -154,6 +154,7 @@ final class AppModel {
             await store.refresh()
             applyLaunchSelection()
             slack?.goLive()
+            registerForPushes()
         }
         scheduleRefresh()
     }
@@ -182,6 +183,8 @@ final class AppModel {
     /// When the app comes back to the front, catch up if it's been a while.
     func becameActive() {
         slack?.goLive()
+        // Slack connected since launch, or registering didn't work then.
+        if !UserDefaults.rover.bool(forKey: SlackConnector.pushesKey) { registerForPushes() }
         notifier.update(store.tasks)
         Task { await notifier.checkAuthorization() }
         if let last = store.lastSync, Date.now.timeIntervalSince(last) < 60 { return }
@@ -224,6 +227,18 @@ final class AppModel {
                 await self?.store.refresh()
             }
         }
+    }
+
+    /// On iPhone, asks Apple for a push token each launch (it can change); the Worker uses it to
+    /// alert when a Slack task comes due while Rover isn't running.
+    private func registerForPushes() {
+        #if os(iOS)
+        guard let slack, slack.connection.isConnected else { return }
+        PushDelegate.onToken = { [weak slack] token in
+            Task { await slack?.registerDevice(token) }
+        }
+        UIApplication.shared.registerForRemoteNotifications()
+        #endif
     }
 
     /// On iPhone the live connection closes while Rover is in the background; becameActive reopens it.

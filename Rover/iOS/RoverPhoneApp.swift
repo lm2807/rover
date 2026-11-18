@@ -3,6 +3,7 @@ import SwiftUI
 /// Rover on iPhone: the same sources, store and sync as the Mac, in a phone layout.
 @main
 struct RoverPhoneApp: App {
+    @UIApplicationDelegateAdaptor(PushDelegate.self) private var pushDelegate
     @State private var app = AppModel()
     @Environment(\.scenePhase) private var scenePhase
 
