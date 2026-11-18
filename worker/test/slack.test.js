@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, inboxKey, sameText, title, verify, zonedDate } from "../src/slack.js";
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, roverKey, sameText, title, verify, zonedDate } from "../src/slack.js";
 
 test("titles come from the first line, without Slack markup", () => {
   assert.equal(title("\n  Ping <@U123> about <https://a.example|the doc> &amp; more\nsecond"), "Ping @someone about the doc & more");
@@ -24,10 +24,10 @@ test("accepts only Slack's signature, and only when fresh", async () => {
   assert.equal(await verify(secret, "1531420618", body, signature, 1531420618 + 3600), false);
 });
 
-test("the inbox key is the token's hash, as Rover computes it", async () => {
-  // The same vector is checked in the app (SlackTaskTests.inboxKeyMatchesTheWorker).
-  assert.equal(await inboxKey("xoxp-test"), "6c4c7eb6e5aeda33784070df6e84a26fddadb007580616873bc89ca73ba39363");
-  assert.notEqual(await inboxKey("xoxp-test"), await inboxKey("xoxp-other"));
+test("Rover's key is the token's hash, as Rover computes it", async () => {
+  // The same vector is checked in the app (SlackTests.keyMatchesTheWorker).
+  assert.equal(await roverKey("xoxp-test"), "6c4c7eb6e5aeda33784070df6e84a26fddadb007580616873bc89ca73ba39363");
+  assert.notEqual(await roverKey("xoxp-test"), await roverKey("xoxp-other"));
   assert.equal(sameText("abc", "abc"), true);
   assert.equal(sameText("abc", "abd"), false);
   assert.equal(sameText(null, "abc"), false);

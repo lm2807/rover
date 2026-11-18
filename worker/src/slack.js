@@ -1,5 +1,5 @@
 // The pieces of Rover's Slack code the shortcut needs, ported from the Swift app
-// (SlackText, SlackInbox) so both read messages and check the inbox key the same way.
+// (SlackText, SlackTaskServer) so both read messages and check Rover's key the same way.
 
 /** Slack's markup (<url|label>, <@U123>, &amp;) as plain text. */
 export function plain(text) {
@@ -46,11 +46,12 @@ export async function verify(secret, timestamp, body, signature, now = Date.now(
 }
 
 /**
- * What Rover sends to read the inbox: SHA-256 of "rover-inbox:" + the Slack user token, in hex.
+ * What Rover sends to read and change its Slack tasks: SHA-256 of "rover-inbox:" + the Slack user
+ * token, in hex (the prefix is from when this only guarded the shortcut's inbox).
  * Rover and the Worker both hold the token, so neither needs another secret, and the token
- * itself never travels. Must match SlackInbox.key in the app.
+ * itself never travels. Must match SlackTaskServer.key in the app.
  */
-export async function inboxKey(token) {
+export async function roverKey(token) {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`rover-inbox:${token}`));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }

@@ -67,14 +67,14 @@ struct TaskDetails: View {
                 if let container = item.container { row(source == .slack ? "Channel" : source.containerNoun.capitalized, container) }
                 row("Due", item.due.map { DueLabel.text(for: $0, today: .today(), overdue: false) } ?? "None")
                 if let updated = item.sourceUpdatedAt {
-                    // Slack tasks are reminders: they change in Reminders, not in Slack.
-                    row("Changed", "\(updated.formatted(.relative(presentation: .named))) in \(source == .slack ? "Reminders" : source.name)")
+                    // Slack tasks change in Rover, not in Slack.
+                    row("Changed", source == .slack ? updated.formatted(.relative(presentation: .named)) : "\(updated.formatted(.relative(presentation: .named))) in \(source.name)")
                 }
             }
             .scaledFont(compact ? .caption : .callout)
 
             if source == .slack {
-                Text("A Slack task, kept in the Slack list in Reminders. Changes are saved there; the message in Slack doesn't change.")
+                Text("A Slack task, kept by Rover. The message in Slack doesn't change.")
                     .scaledFont(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

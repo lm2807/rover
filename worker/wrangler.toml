@@ -8,7 +8,17 @@ compatibility_date = "2026-10-01"
 [observability]
 enabled = true
 
-# Messages waiting for Rover to collect them as Slack tasks.
+# Messages waiting in the shortcut's window (draft:<id>, for an hour). Until 2026-11-17 it also
+# held messages for Rover to collect (msg:<id>); GET /tasks moves any left over into SlackTasks.
 [[kv_namespaces]]
 binding = "INBOX"
 id = "43282c0bcd454d6ba08b3a84b909a3a9"   # npx wrangler kv namespace create INBOX
+
+# Your Slack tasks, kept in one Durable Object with its own SQLite database (src/store.js).
+[[durable_objects.bindings]]
+name = "TASKS"
+class_name = "SlackTasks"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["SlackTasks"]

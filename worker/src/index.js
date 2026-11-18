@@ -1,15 +1,17 @@
 // Rover's "Add to Rover" Slack message shortcut, always on. Slack sends the shortcut here
 // (Interactivity Request URL). The Worker opens a window in Slack to confirm the title and pick a
-// due date, then keeps the message in its inbox (Workers KV) until Rover on the Mac or iPhone
-// collects it and saves it as a Slack task, and replies with a note only you see. It acts only
-// for the token's owner.
-import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, inboxKey, plain, sameText, title, verify } from "./slack.js";
+// due date, then saves it as a Slack task and replies with a note only you see. It acts only for
+// the token's owner.
+//
+// The Worker also keeps your Slack tasks (in the SlackTasks Durable Object, store.js): Rover on
+// the Mac and iPhone reads and changes them here, and hears about changes over /live.
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, plain, roverKey, sameText, title, verify } from "./slack.js";
+
+export { SlackTasks } from "./store.js";
 
 const CALLBACK_ID = "rover_add_to_list";
 // The window that asks for the title and due date.
 const VIEW_ID = "rover_add_task";
-// Messages Rover hasn't collected are dropped after this long.
-const KEEP_SECONDS = 30 * 24 * 3600;
 // A message waiting in the window (draft:<id>) is dropped after this long.
 const DRAFT_SECONDS = 3600;
 
@@ -17,22 +19,23 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/") {
-      const ready = !!(env.SLACK_SIGNING_SECRET && env.SLACK_USER_TOKEN && env.INBOX);
+      const ready = !!(env.SLACK_SIGNING_SECRET && env.SLACK_USER_TOKEN && env.INBOX && env.TASKS);
       return new Response(ready ? "Rover's Slack shortcut is ready.\n" : "Rover's Slack shortcut is missing its secrets.\n",
         { status: ready ? 200 : 503 });
     }
-    // Whether the token works and the inbox can be read; says only yes or the error code.
+    // Whether the token works and the drafts and tasks can be read; says only yes or the error code.
     if (request.method === "GET" && url.pathname === "/check") {
       const result = {};
       for (const [name, call] of [
         ["token", () => slack(env, "auth.test", {})],
-        ["inbox", () => env.INBOX.list({ prefix: "msg:", limit: 1 })],
+        ["drafts", () => env.INBOX.list({ prefix: "draft:", limit: 1 })],
+        ["tasks", () => tasks(env).count()],
       ]) {
         result[name] = await call().then(() => "ok", (error) => error.code ?? "error");
       }
-      return Response.json(result, { status: result.token === "ok" && result.inbox === "ok" ? 200 : 503 });
+      return Response.json(result, { status: Object.values(result).every((r) => r === "ok") ? 200 : 503 });
     }
-    if (url.pathname === "/inbox" || url.pathname === "/inbox/done") return inbox(request, url, env);
+    if (url.pathname === "/live" || url.pathname === "/tasks" || url.pathname.startsWith("/tasks/")) return rover(request, url, env);
     if (request.method !== "POST" || url.pathname !== "/slack/interactivity") return new Response("Not found", { status: 404 });
 
     const body = await request.text();
@@ -62,31 +65,66 @@ export default {
   },
 };
 
-/** GET /inbox lists waiting messages; POST /inbox/done {"ids": [...]} forgets the ones Rover saved. */
-async function inbox(request, url, env) {
-  if (!env.SLACK_USER_TOKEN || !sameText(request.headers.get("x-rover-inbox"), await inboxKey(env.SLACK_USER_TOKEN))) {
+/** Your Slack tasks, all in one Durable Object. */
+function tasks(env) {
+  return env.TASKS.get(env.TASKS.idFromName("slack-tasks"));
+}
+
+/**
+ * Rover's API, for whoever proves they hold the Slack token (X-Rover-Key):
+ *   GET /tasks                 open tasks and ones completed in the last 14 days
+ *   POST /tasks                adds one: {title, text?, link?, author?, channel?, due?: {day, time?}}
+ *   POST /tasks/import         {tasks: [... with importKey]}: moved in once, however often it's sent
+ *   GET /tasks/<id>            one task, or 404
+ *   PATCH /tasks/<id>          {title?, due? (null clears it), completed?}
+ *   GET /live                  a WebSocket that says "changed" when any task does
+ */
+async function rover(request, url, env) {
+  if (!env.SLACK_USER_TOKEN || !sameText(request.headers.get("x-rover-key"), await roverKey(env.SLACK_USER_TOKEN))) {
     return new Response("Not allowed", { status: 401 });
   }
-  if (request.method === "GET" && url.pathname === "/inbox") {
-    const messages = [];
-    let cursor;
-    do {
-      const page = await env.INBOX.list({ prefix: "msg:", cursor });
-      for (const key of page.keys) {
-        const message = await env.INBOX.get(key.name, "json");
-        if (message) messages.push(message);
-      }
-      cursor = page.list_complete ? undefined : page.cursor;
-    } while (cursor);
-    return Response.json({ messages });
+  const store = tasks(env);
+  if (url.pathname === "/live") return store.fetch(request);
+  if (url.pathname === "/tasks") {
+    if (request.method === "GET") {
+      await moveInbox(env, store);
+      return Response.json({ tasks: await store.list() });
+    }
+    if (request.method === "POST") return answer(await store.create(await body(request)), 201);
   }
-  if (request.method === "POST" && url.pathname === "/inbox/done") {
-    const { ids } = await request.json().catch(() => ({}));
-    if (!Array.isArray(ids)) return new Response("Rover needs the IDs it saved.", { status: 400 });
-    await Promise.all(ids.filter((id) => typeof id === "string").map((id) => env.INBOX.delete(`msg:${id}`)));
-    return Response.json({ ok: true });
+  if (url.pathname === "/tasks/import" && request.method === "POST") {
+    const { tasks: list } = await body(request);
+    if (!Array.isArray(list)) return new Response("Rover needs the tasks to move in.", { status: 400 });
+    return Response.json(await store.import(list));
+  }
+  const id = decodeURIComponent(url.pathname.slice("/tasks/".length));
+  if (id && !id.includes("/")) {
+    if (request.method === "GET") {
+      const task = await store.get(id);
+      return task ? Response.json({ task }) : new Response("No such task", { status: 404 });
+    }
+    if (request.method === "PATCH") return answer(await store.update(id, await body(request)));
   }
   return new Response("Not found", { status: 404 });
+}
+
+async function body(request) {
+  return request.json().catch(() => ({}));
+}
+
+function answer(result, status = 200) {
+  if (result.missing) return new Response("No such task", { status: 404 });
+  if (result.error) return Response.json({ error: result.error }, { status: 400 });
+  return Response.json({ task: result.task }, { status: result.existing ? 200 : status });
+}
+
+/** Messages the shortcut left in the old KV inbox (before 2026-11-17) become tasks. */
+async function moveInbox(env, store) {
+  const page = await env.INBOX.list({ prefix: "msg:" });
+  if (!page.keys.length) return;
+  const messages = (await Promise.all(page.keys.map((key) => env.INBOX.get(key.name, "json")))).filter(Boolean);
+  await store.import(messages.map((m) => ({ ...m, importKey: `inbox:${m.id}`, createdAt: Date.parse(m.addedAt) / 1000 || undefined })));
+  await Promise.all(page.keys.map((key) => env.INBOX.delete(key.name)));
 }
 
 /** Posts a note only you see, through Slack's reply address for the shortcut. */
@@ -190,7 +228,7 @@ function view(draft) {
         type: "input", block_id: "when", optional: true, label: { type: "plain_text", text: "Or pick a date and time" },
         element: { type: "datetimepicker", action_id: "when" },
       },
-      { type: "context", elements: [{ type: "mrkdwn", text: "Rover links the task back to this message. It shows in Rover's Slack tasks the next time Rover refreshes." }] },
+      { type: "context", elements: [{ type: "mrkdwn", text: "Rover links the task back to this message." }] },
     ],
   };
 }
@@ -225,7 +263,7 @@ async function submit(payload, answer, env) {
   }
 }
 
-/** Puts the message in the inbox for Rover, with its link and author. Returns the note for Slack. */
+/** Saves the message as a Slack task, with its link and author. Returns the note for Slack. */
 async function save(draft, { title: taskTitle, due }, env) {
   const link = await slack(env, "chat.getPermalink", { channel: draft.channel, message_ts: draft.ts })
     .then((r) => r.permalink)
@@ -242,16 +280,9 @@ async function save(draft, { title: taskTitle, due }, env) {
       .catch(() => undefined)
     : draft.username;
 
-  await env.INBOX.put(`msg:${draft.id}`, JSON.stringify({
-    id: draft.id,
-    title: taskTitle,
-    text: draft.text,
-    link,
-    author,
-    channel: draft.channelName,
-    due,
-    addedAt: new Date().toISOString(),
-  }), { expirationTtl: KEEP_SECONDS });
+  const saved = await tasks(env).create({ title: taskTitle, text: draft.text, link, author, channel: draft.channelName, due });
+  if (saved.error) return `Rover couldn't add it. ${saved.error}`;
+  if (saved.existing) return `That message is already in Rover: “${saved.task.title}”.`;
   const when = due ? `, due ${dueLabel(due, draft.tz)}` : "";
-  return `Added to Rover: “${taskTitle}”${when}. It shows in Rover's Slack tasks the next time Rover refreshes.`;
+  return `Added to Rover: “${taskTitle}”${when}.`;
 }

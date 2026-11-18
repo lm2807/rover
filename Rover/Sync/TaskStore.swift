@@ -40,6 +40,9 @@ final class TaskStore {
 
     private let persistence: Persistence?
     private var inFlight: Set<TaskID> = []
+    /// Sources asked to refresh while they already were: they fetch once more when that one ends,
+    /// so a change announced mid-fetch (Slack's live connection) isn't missed.
+    private var refreshAgain: Set<SourceKind> = []
 
     init(connectors: [any SourceConnector], persistence: Persistence?) {
         var byKind: [SourceKind: any SourceConnector] = [:]
@@ -111,9 +114,20 @@ final class TaskStore {
     }
 
     private func refreshOne(_ kind: SourceKind) async {
-        guard let connector = connectors[kind], !(status[kind]?.isSyncing ?? false) else { return }
+        guard let connector = connectors[kind] else { return }
+        guard !(status[kind]?.isSyncing ?? false) else {
+            refreshAgain.insert(kind)
+            return
+        }
         status[kind, default: SourceStatus()].isSyncing = true
-        defer { status[kind]?.isSyncing = false }
+        await fetchOne(kind, from: connector)
+        while refreshAgain.remove(kind) != nil {
+            await fetchOne(kind, from: connector)
+        }
+        status[kind]?.isSyncing = false
+    }
+
+    private func fetchOne(_ kind: SourceKind, from connector: any SourceConnector) async {
         do {
             let fetched = try await connector.fetchAll()
             merge(fetched, from: kind)

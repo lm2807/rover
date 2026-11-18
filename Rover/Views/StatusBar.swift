@@ -55,7 +55,7 @@ struct StatusBar: View {
             TimelineView(.periodic(from: .now, by: 30)) { _ in
                 Label("Updated \(last.formatted(.relative(presentation: .named)))", systemImage: "checkmark.circle")
             }
-            .help("Jira and Slack update on refresh (every few minutes, or ⌘R). Reminders updates right away.")
+            .help("Jira updates on refresh (every few minutes, or ⌘R). Slack tasks and Reminders update right away.")
         } else {
             Text("Not updated yet")
         }

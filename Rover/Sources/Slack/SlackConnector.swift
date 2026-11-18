@@ -1,45 +1,51 @@
 #if os(macOS)
 import AppKit
 #endif
-import EventKit
 import Foundation
 import Observation
 
-/// Slack tasks: Slack messages you want to act on, kept as reminders in a Reminders list named
-/// "Slack", so they sync between your Mac and iPhone through iCloud like any reminder. Slack itself
-/// never changes. They come from Slack's "Add to Rover" message shortcut (collected from the
-/// rover-slack Worker's inbox on each refresh) or from a message link in New Task. The Slack token
-/// reads a linked message's text and author, and proves to the Worker that Rover is yours.
+/// Slack tasks: Slack messages you want to act on, kept by the rover-slack Worker (worker/) so a
+/// change on one device shows on the other within a second or so. Slack itself never changes.
+/// They come from Slack's "Add to Rover" message shortcut (which saves them in the Worker) or from
+/// a message link in New Task. The Slack token reads a linked message's text and author, and
+/// proves to the Worker that Rover is yours.
 @MainActor
 @Observable
 final class SlackConnector: SourceConnector {
     let kind = SourceKind.slack
-    /// The Reminders list Slack tasks live in. Rover's Reminders source leaves it out.
-    nonisolated static let listTitle = "Slack"
 
     private(set) var workspace: String?
     private(set) var userName: String?
     private(set) var userID: String?
     /// The ID the Slack app signs in with: the organization's on Enterprise Grid, else the workspace's.
     private(set) var teamID: String?
-    private(set) var reminderAccess: EKAuthorizationStatus
-    /// Why the shortcut's messages couldn't be collected on the last refresh.
-    private(set) var inboxProblem: String?
+    /// Why Slack tasks couldn't be moved out of the old Reminders list on the last refresh.
+    private(set) var importProblem: String?
+    /// Called when the Worker says a Slack task changed (or the live connection was made).
+    var onLiveChange: (() -> Void)? {
+        get { live.onChange }
+        set { live.onChange = newValue }
+    }
 
     private static let tokenAccount = "slack-user-token"
     private let defaults: UserDefaults
     private let http: HTTP
-    private var token: String?
-    @ObservationIgnored private let store = EKEventStore()
+    private var token: String? {
+        didSet { updateLive() }
+    }
+    /// Moves the old Reminders list's tasks on refresh (the app does; Siri, the widget and the share sheet don't).
+    private let movesReminders: Bool
+    @ObservationIgnored private let live = SlackLive()
+    @ObservationIgnored private var wantsLive = false
 
-    init(defaults: UserDefaults = .rover, http: HTTP = HTTP(), loadToken: Bool = true) {
+    init(defaults: UserDefaults = .rover, http: HTTP = HTTP(), loadToken: Bool = true, movesReminders: Bool = false) {
         self.defaults = defaults
         self.http = http
         workspace = defaults.string(forKey: "slack.workspace")
         userName = defaults.string(forKey: "slack.user")
         userID = defaults.string(forKey: "slack.userID")
         teamID = defaults.string(forKey: "slack.teamID")
-        reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
+        self.movesReminders = movesReminders
         token = loadToken ? Keychain.get(Self.tokenAccount) : nil
     }
 
@@ -52,16 +58,13 @@ final class SlackConnector: SourceConnector {
         token = workspace == nil && userName == nil ? nil : Keychain.get(Self.tokenAccount)
     }
 
-    static let remindersNeeded = "Slack tasks are kept in a Reminders list named \u{201C}Slack\u{201D}, so Rover needs access to Reminders. Allow it in Settings › Slack."
-
     var connection: ConnectionState {
         guard token != nil else { return .notConnected }
-        guard reminderAccess == .fullAccess else { return .needsAttention(Self.remindersNeeded) }
         let who = [userName, workspace].compactMap { $0 }.joined(separator: " in ")
         return .connected(account: who.isEmpty ? "Slack" : who)
     }
 
-    var warning: String? { inboxProblem }
+    var warning: String? { importProblem }
 
     // MARK: - Connecting
 
@@ -82,26 +85,9 @@ final class SlackConnector: SourceConnector {
         defaults.set(userName, forKey: "slack.user")
         defaults.set(userID, forKey: "slack.userID")
         rememberTeam(me)
-        if reminderAccess != .fullAccess { try? await allowReminders() }
     }
 
-    /// Asks for Reminders access, where Slack tasks are kept.
-    func allowReminders() async throws {
-        do {
-            _ = try await store.requestFullAccessToReminders()
-        } catch {
-            throw SourceError.server("Rover couldn't ask for Reminders access: \(error.localizedDescription)")
-        }
-        refreshAuthorization()
-        guard reminderAccess == .fullAccess else { throw SourceError.forbidden(RemindersConnector.deniedMessage) }
-    }
-
-    /// Re-reads the permission (it may have changed in System Settings).
-    func refreshAuthorization() {
-        reminderAccess = EKEventStore.authorizationStatus(for: .reminder)
-    }
-
-    /// Forgets the token. Slack tasks stay in Reminders.
+    /// Forgets the token. Slack tasks stay in the Worker.
     func disconnect() {
         Keychain.delete(Self.tokenAccount)
         token = nil
@@ -109,7 +95,7 @@ final class SlackConnector: SourceConnector {
         userName = nil
         userID = nil
         teamID = nil
-        inboxProblem = nil
+        importProblem = nil
         for key in ["slack.workspace", "slack.user", "slack.userID", "slack.teamID"] { defaults.removeObject(forKey: key) }
     }
 
@@ -131,106 +117,63 @@ final class SlackConnector: SourceConnector {
         #endif
     }
 
-    // MARK: - The Slack list in Reminders
+    // MARK: - Live
 
-    nonisolated static func isSlackList(_ calendar: EKCalendar) -> Bool {
-        calendar.title == listTitle
+    /// Keeps a connection to the Worker open while there's a token, so changes show at once.
+    func goLive() {
+        wantsLive = true
+        updateLive()
     }
 
-    private func requireReminders() throws {
-        refreshAuthorization()
-        guard reminderAccess == .fullAccess else { throw SourceError.unauthorized(.slack, Self.remindersNeeded) }
+    func stopLive() {
+        wantsLive = false
+        live.stop()
     }
 
-    /// The Slack list, in the account new reminders go to (iCloud, usually). Made when first needed.
-    private func slackList(creating: Bool) throws -> EKCalendar? {
-        let home = store.defaultCalendarForNewReminders()?.source
-        let lists = store.calendars(for: .reminder).filter(Self.isSlackList)
-        if let list = lists.first(where: { $0.source == home }) ?? lists.first { return list }
-        guard creating else { return nil }
-        guard let source = home ?? store.sources.first(where: { $0.sourceType == .calDAV }) else {
-            throw SourceError.server("Rover couldn't find a Reminders account to keep Slack tasks in.")
+    private func updateLive() {
+        guard wantsLive, let request = token.map({ SlackTaskServer(http: http, token: $0) })?.liveRequest else {
+            live.stop()
+            return
         }
-        let list = EKCalendar(for: .reminder, eventStore: store)
-        list.title = Self.listTitle
-        list.source = source
-        do {
-            try store.saveCalendar(list, commit: true)
-        } catch {
-            throw SourceError.server("Reminders didn't make the Slack list: \(error.localizedDescription)")
-        }
-        return list
+        live.start(request)
     }
 
     // MARK: - Reading
 
+    private func server() throws -> SlackTaskServer {
+        guard let token else { throw SourceError.notConnected(.slack) }
+        return SlackTaskServer(http: http, token: token)
+    }
+
     func fetchAll() async throws -> [TaskItem] {
-        try requireReminders()
-        await collectInbox()
-        if teamID == nil, token != nil, let me = try? await call("auth.test", form: [:]) { rememberTeam(me) }
-        guard let list = try slackList(creating: false) else { return [] }
-        let open = store.predicateForIncompleteReminders(withDueDateStarting: nil, ending: nil, calendars: [list])
-        let done = store.predicateForCompletedReminders(withCompletionDateStarting: .now.addingTimeInterval(-14 * 24 * 3600),
-                                                        ending: .now, calendars: [list])
-        return await Self.items(in: store, matching: open) + Self.items(in: store, matching: done)
+        let server = try server()
+        if teamID == nil, let me = try? await call("auth.test", form: [:]) { rememberTeam(me) }
+        if movesReminders {
+            do {
+                try await SlackReminderImport.run(server)
+                importProblem = nil
+            } catch {
+                importProblem = "Rover couldn't move your Slack tasks out of the Slack list in Reminders yet; it'll try again. \(SourceError.from(error, source: .slack).localizedDescription)"
+            }
+        }
+        return try await server.all().map(Self.item(from:))
     }
 
     func fetch(_ id: TaskID) async throws -> TaskItem? {
-        try requireReminders()
-        return (store.calendarItem(withIdentifier: id.itemID) as? EKReminder).map(Self.item(from:))
+        try await server().task(id.itemID).map(Self.item(from:))
     }
 
-    nonisolated private static func items(in store: EKEventStore, matching predicate: NSPredicate) async -> [TaskItem] {
-        await withCheckedContinuation { continuation in
-            store.fetchReminders(matching: predicate) { continuation.resume(returning: ($0 ?? []).map(item(from:))) }
-        }
-    }
-
-    /// Saves messages sent with the shortcut as Slack tasks, then tells the Worker they're saved.
-    /// One already saved (by Rover on your other device) isn't saved twice.
-    private func collectInbox() async {
-        guard let token else { return }
-        let inbox = SlackInbox(http: http, token: token)
-        do {
-            let messages = try await inbox.waiting()
-            if !messages.isEmpty {
-                guard let list = try slackList(creating: true) else { return }
-                let saved = await Self.items(in: store, matching: store.predicateForReminders(in: [list]))
-                var known = Set(saved.compactMap(\.messageURL))
-                for message in messages where !known.contains(message.link) {
-                    let reminder = EKReminder(eventStore: store)
-                    reminder.calendar = list
-                    reminder.title = message.title
-                    reminder.dueDateComponents = message.due?.value.map(RemindersConnector.components(for:))
-                    reminder.notes = SlackNote.compose(text: message.text, author: message.author, channel: message.channel, link: message.link)
-                    reminder.url = message.link
-                    try store.save(reminder, commit: false)
-                    known.insert(message.link)
-                }
-                try store.commit()
-                try await inbox.done(messages.map(\.id))
-            }
-            inboxProblem = nil
-        } catch {
-            store.reset()
-            inboxProblem = "Messages added with Slack's shortcut couldn't be collected. \(SourceError.from(error, source: .slack).localizedDescription)"
-        }
-    }
-
-    nonisolated static func item(from reminder: EKReminder) -> TaskItem {
-        let note = SlackNote(parsing: reminder.notes)
-        return TaskItem(
-            id: TaskID(source: .slack, itemID: reminder.calendarItemIdentifier),
-            title: reminder.title ?? "",
-            isCompleted: reminder.isCompleted,
-            completedAt: reminder.completionDate,
-            due: RemindersConnector.due(from: reminder.dueDateComponents),
-            container: note.channel.map { "#\($0)" },
-            containerID: reminder.calendar?.calendarIdentifier,
-            notes: note.body.map(Markdown.escape),
-            messageURL: reminder.url.flatMap { SlackMessageLink($0.absoluteString)?.url } ?? note.link,
-            sourceUpdatedAt: reminder.lastModifiedDate,
-            alertsItself: reminder.hasAlarms ? true : nil,
+    nonisolated static func item(from task: SlackTaskRecord) -> TaskItem {
+        TaskItem(
+            id: TaskID(source: .slack, itemID: task.id),
+            title: task.title,
+            isCompleted: task.completed,
+            completedAt: task.completedAt.map { Date(timeIntervalSince1970: $0) },
+            due: task.due?.value,
+            container: task.channel.map { "#\($0)" },
+            notes: task.text.map(Markdown.escape),
+            messageURL: task.link.flatMap { SlackMessageLink($0.absoluteString)?.url } ?? task.link,
+            sourceUpdatedAt: Date(timeIntervalSince1970: task.updatedAt),
             capabilities: Capabilities(dueTime: true, editAssignee: .no("Slack tasks aren't assigned to anyone."))
         )
     }
@@ -238,25 +181,17 @@ final class SlackConnector: SourceConnector {
     // MARK: - Writing
 
     func apply(_ change: TaskChange, to item: TaskItem) async throws -> TaskItem {
-        try requireReminders()
-        guard let reminder = store.calendarItem(withIdentifier: item.id.itemID) as? EKReminder else {
-            throw SourceError.notFound("This Slack task no longer exists. It may have been deleted in Reminders.")
-        }
-        if let title = change.title { reminder.title = title }
-        if let due = change.due { reminder.dueDateComponents = due.value.map(RemindersConnector.components(for:)) }
-        if let completed = change.completed { reminder.isCompleted = completed }
-        do {
-            try store.save(reminder, commit: true)
-        } catch {
-            store.reset()
-            throw SourceError.server("Reminders didn't save the change: \(error.localizedDescription)")
-        }
-        return Self.item(from: reminder)
+        var body: [String: Any] = [:]
+        if let title = change.title { body["title"] = title }
+        if let due = change.due { body["due"] = due.value.map { SlackTaskRecord.WireDue(due: $0).json as Any } ?? NSNull() }
+        if let completed = change.completed { body["completed"] = completed }
+        guard !body.isEmpty else { return item }
+        return Self.item(from: try await server().update(item.id.itemID, body))
     }
 
     func createTargets() async throws -> [CreateTarget] {
-        try requireReminders()
-        return [CreateTarget(source: .slack, id: Self.listTitle, name: Self.listTitle)]
+        _ = try server()
+        return [CreateTarget(source: .slack, id: SlackReminderImport.listTitle, name: "Slack")]
     }
 
     func createForm(for target: CreateTarget, kindID: String?) async throws -> CreateForm {
@@ -264,8 +199,7 @@ final class SlackConnector: SourceConnector {
     }
 
     func create(_ task: NewTask) async throws -> TaskItem {
-        try requireReminders()
-        guard let list = try slackList(creating: true) else { throw SourceError.server("Rover couldn't make the Slack list in Reminders.") }
+        let server = try server()
         let link = task.messageURL ?? task.link
         var text = task.notes
         var author: String?
@@ -273,18 +207,8 @@ final class SlackConnector: SourceConnector {
             text = text ?? read.text
             author = read.author
         }
-        let reminder = EKReminder(eventStore: store)
-        reminder.calendar = list
-        reminder.title = task.title
-        reminder.dueDateComponents = task.due.map(RemindersConnector.components(for:))
-        reminder.notes = SlackNote.compose(text: text, author: author, channel: nil, link: link)
-        reminder.url = link
-        do {
-            try store.save(reminder, commit: true)
-        } catch {
-            throw SourceError.server("Reminders didn't save the Slack task: \(error.localizedDescription)")
-        }
-        return Self.item(from: reminder)
+        let draft = SlackTaskDraft(title: task.title, text: text, link: link, author: author, due: task.due)
+        return Self.item(from: try await server.create(draft))
     }
 
     // MARK: - Messages
@@ -360,52 +284,5 @@ final class SlackConnector: SourceConnector {
         default:
             return .server("Slack returned an error: \(code).")
         }
-    }
-}
-
-/// A Slack task's notes in Reminders: the message, who wrote it and where, and its link, so the
-/// task reads well in the Reminders app too. Rover reads the channel and link back out of them.
-///
-///     Can you check the staging certs before Friday?
-///
-///     From Jane Doe in #platform
-///     https://acme.slack.com/archives/C0123/p1700000000123456
-nonisolated struct SlackNote: Equatable, Sendable {
-    var body: String?
-    var channel: String?
-    var link: URL?
-
-    static func compose(text: String?, author: String?, channel: String?, link: URL?) -> String? {
-        var footer = [author.map { "From \($0)" }, channel.map { "in #\($0)" }].compactMap { $0 }.joined(separator: " ")
-        if let first = footer.first { footer = first.uppercased() + footer.dropFirst() }
-        let tail = [footer.isEmpty ? nil : footer, link?.absoluteString].compactMap { $0 }.joined(separator: "\n")
-        let text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let parts = [text?.isEmpty == false ? text : nil, tail.isEmpty ? nil : tail].compactMap { $0 }
-        return parts.isEmpty ? nil : parts.joined(separator: "\n\n")
-    }
-
-    init(body: String? = nil, channel: String? = nil, link: URL? = nil) {
-        self.body = body
-        self.channel = channel
-        self.link = link
-    }
-
-    init(parsing notes: String?) {
-        var lines = (notes ?? "").components(separatedBy: .newlines)
-        func dropTrailingBlanks() { while lines.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { lines.removeLast() } }
-        dropTrailingBlanks()
-        if let last = lines.last, let link = SlackMessageLink(last) {
-            self.link = link.url
-            lines.removeLast()
-            dropTrailingBlanks()
-        }
-        if let last = lines.last?.trimmingCharacters(in: .whitespaces), last.hasPrefix("From ") || last.hasPrefix("In #") {
-            if let mark = last.range(of: "#", options: .backwards), last[..<mark.lowerBound].hasSuffix("in ") || last[..<mark.lowerBound].hasSuffix("In ") {
-                channel = String(last[mark.upperBound...])
-            }
-            lines.removeLast()
-        }
-        let body = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        self.body = body.isEmpty ? nil : body
     }
 }

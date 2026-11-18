@@ -172,34 +172,52 @@ struct SlackTests {
         #expect(message.appURL(team: "T0TEAM")?.absoluteString == "slack://channel?team=T0TEAM&id=D0DM&message=1700000000.123456")
     }
 
-    @Test func notesCarryTheMessageAuthorChannelAndLink() throws {
+    @Test func oldReminderNotesGiveTheMessageAuthorChannelAndLink() throws {
         let link = try #require(URL(string: "https://acme.slack.com/archives/C0123/p1700000000123456"))
         let notes = try #require(SlackNote.compose(text: "Can you check the certs?\nBy Friday.", author: "Jane Doe", channel: "platform", link: link))
         #expect(notes == "Can you check the certs?\nBy Friday.\n\nFrom Jane Doe in #platform\nhttps://acme.slack.com/archives/C0123/p1700000000123456")
-        #expect(SlackNote(parsing: notes) == SlackNote(body: "Can you check the certs?\nBy Friday.", channel: "platform", link: link))
+        #expect(SlackNote(parsing: notes) == SlackNote(body: "Can you check the certs?\nBy Friday.", author: "Jane Doe", channel: "platform", link: link))
         // A direct message, or a task added by link: no channel.
         let dm = try #require(SlackNote.compose(text: nil, author: "Jane Doe", channel: nil, link: link))
-        #expect(SlackNote(parsing: dm) == SlackNote(link: link))
+        #expect(SlackNote(parsing: dm) == SlackNote(author: "Jane Doe", link: link))
         #expect(SlackNote(parsing: SlackNote.compose(text: "hi", author: nil, channel: "ops", link: nil)) == SlackNote(body: "hi", channel: "ops"))
         // Notes edited in Reminders are kept as they are.
         #expect(SlackNote(parsing: "Just a note") == SlackNote(body: "Just a note"))
         #expect(SlackNote.compose(text: "  ", author: nil, channel: nil, link: nil) == nil)
     }
 
-    @Test func readsTheWorkersInbox() throws {
-        let json = #"{"messages":[{"id":"C1-1700000000.123456","title":"Check the certs","text":"Check the certs\nby Friday","link":"https://acme.slack.com/archives/C1/p1700000000123456","author":"Jane Doe","channel":"platform","due":{"day":"2026-11-13","time":1794589200},"addedAt":"2026-11-10T23:30:00.000Z"},{"id":"D1-1.2","title":"Hi","link":"https://acme.slack.com/archives/D1/p1000002"}]}"#
-        struct Page: Decodable { var messages: [SlackInboxMessage] }
-        let messages = try JSONDecoder().decode(Page.self, from: Data(json.utf8)).messages
-        #expect(messages.count == 2)
-        let due = try #require(messages[0].due?.value)
-        #expect(due.day == CalendarDay(year: 2026, month: 11, day: 13))
-        #expect(due.time == Date(timeIntervalSince1970: 1794589200))
-        #expect(messages[1].due == nil && messages[1].channel == nil)
+    @Test func readsTheWorkersTasks() throws {
+        let json = #"{"task":{"id":"t1","title":"Check the certs","completed":true,"createdAt":1794580000,"updatedAt":1794589300.5,"text":"Check the certs\nby Friday","link":"https://acme.slack.com/archives/C1/p1700000000123456","author":"Jane Doe","channel":"platform","completedAt":1794589300.5,"due":{"day":"2026-11-13","time":1794589200}}}"#
+        struct One: Decodable { var task: SlackTaskRecord }
+        let item = SlackConnector.item(from: try JSONDecoder().decode(One.self, from: Data(json.utf8)).task)
+        #expect(item.id == TaskID(source: .slack, itemID: "t1"))
+        #expect(item.isCompleted && item.completedAt == Date(timeIntervalSince1970: 1794589300.5))
+        #expect(item.due == Due(day: CalendarDay(year: 2026, month: 11, day: 13), time: Date(timeIntervalSince1970: 1794589200)))
+        #expect(item.container == "#platform")
+        #expect(item.messageURL?.absoluteString == "https://acme.slack.com/archives/C1/p1700000000123456")
+        #expect(item.sourceUpdatedAt == Date(timeIntervalSince1970: 1794589300.5))
+
+        let bare = #"{"task":{"id":"t2","title":"Hi","completed":false,"createdAt":1,"updatedAt":2,"due":{"day":"2026-11-13"}}}"#
+        let plain = SlackConnector.item(from: try JSONDecoder().decode(One.self, from: Data(bare.utf8)).task)
+        #expect(plain.due == Due(day: CalendarDay(year: 2026, month: 11, day: 13)) && plain.container == nil && plain.messageURL == nil)
     }
 
-    @Test func inboxKeyMatchesTheWorker() {
+    @Test func sendsTasksTheWayTheWorkerReadsThem() throws {
+        let due = Due(day: CalendarDay(year: 2026, month: 11, day: 20), time: Date(timeIntervalSince1970: 1795190400))
+        let draft = SlackTaskDraft(title: "Old", link: URL(string: "https://acme.slack.com/archives/C1/p1"), channel: "ops", due: due,
+                                   completedAt: Date(timeIntervalSince1970: 100), createdAt: Date(timeIntervalSince1970: 50), importKey: "reminder:X")
+        let json = draft.json
+        #expect(json["title"] as? String == "Old")
+        #expect(json["link"] as? String == "https://acme.slack.com/archives/C1/p1")
+        #expect(json["due"] as? [String: AnyHashable] == ["day": "2026-11-20", "time": 1795190400.0])
+        #expect(json["completed"] as? Bool == true && json["completedAt"] as? Double == 100 && json["createdAt"] as? Double == 50)
+        #expect(json["importKey"] as? String == "reminder:X")
+        #expect(SlackTaskRecord.WireDue(due: Due(day: CalendarDay(year: 2026, month: 1, day: 2))).json as? [String: String] == ["day": "2026-01-02"])
+    }
+
+    @Test func keyMatchesTheWorker() {
         // The same vector as worker/test/slack.test.js.
-        #expect(SlackInbox.key(token: "xoxp-test") == "6c4c7eb6e5aeda33784070df6e84a26fddadb007580616873bc89ca73ba39363")
+        #expect(SlackTaskServer.key(token: "xoxp-test") == "6c4c7eb6e5aeda33784070df6e84a26fddadb007580616873bc89ca73ba39363")
     }
 
     @Test func messageTextIsReadable() {

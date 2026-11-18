@@ -103,7 +103,7 @@ final class RemindersConnector: SourceConnector {
 
     /// Every list but Slack's.
     private var calendars: [EKCalendar] {
-        store.calendars(for: .reminder).filter { !SlackConnector.isSlackList($0) }
+        store.calendars(for: .reminder).filter { !SlackReminderImport.isSlackList($0) }
     }
 
     private func requireAccess() throws {

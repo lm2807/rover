@@ -247,17 +247,17 @@ struct SlackSettings: View {
         if let slack = app.slack {
             Form {
                 ConnectionHeader(source: .slack, connection: slack.connection,
-                                 disconnectNote: "Rover will forget its Slack token and stop showing Slack tasks. They stay in the Slack list in Reminders, and nothing changes in Slack.")
+                                 disconnectNote: "Rover will forget its Slack token and stop showing Slack tasks. They stay saved for when you reconnect, and nothing changes in Slack.")
 
                 Section {
-                    Text("Slack tasks are messages you want to act on. Add one with Add to Rover on any message in Slack, or paste a message link in New Task. Rover keeps them in a Reminders list named \u{201C}Slack\u{201D}, so they sync between your Mac and iPhone through iCloud, and each links back to its message. Nothing changes in Slack.")
+                    Text("Slack tasks are messages you want to act on. Add one with Add to Rover on any message in Slack, or paste a message link in New Task. Rover keeps them in its rover-slack Worker, so a change on your Mac or iPhone shows on the other within a second or so, and each links back to its message. Nothing changes in Slack.")
                         .scaledFont(.callout)
                         .fixedSize(horizontal: false, vertical: true)
                 } header: {
                     Text("How Slack works in Rover")
                 }
 
-                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil && slack.reminderAccess == .fullAccess {
+                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("1. Create a Slack app from Rover's manifest (it asks to read messages you add, and adds the Add to Rover shortcut).")
@@ -287,38 +287,13 @@ struct SlackSettings: View {
                     } header: {
                         Text("Connect Slack")
                     } footer: {
-                        Text("The token stays in iCloud Keychain. Rover uses it to read a linked message's text, and to collect messages from the shortcut.")
+                        Text("The token stays in iCloud Keychain. Rover uses it to read a linked message's text, and to prove to the Worker that your Slack tasks are yours.")
                             .scaledFont(.caption).foregroundStyle(.secondary)
                     }
                 }
 
-                if slack.connection.isConnected && slack.reminderAccess != .fullAccess {
-                    Section {
-                        Text(SlackConnector.remindersNeeded.replacingOccurrences(of: " Allow it in Settings › Slack.", with: ""))
-                            .scaledFont(.callout).fixedSize(horizontal: false, vertical: true)
-                        if let message {
-                            Text(message).scaledFont(.caption).foregroundStyle(Theme.overdue).fixedSize(horizontal: false, vertical: true)
-                        }
-                        HStack {
-                            Spacer()
-                            if slack.reminderAccess == .notDetermined {
-                                Button("Allow Reminders Access") { Task { await allowReminders(slack) } }
-                                    .keyboardShortcut(.defaultAction)
-                            } else {
-                                Button("Open Privacy Settings…") { openURL(RemindersConnector.privacySettingsURL) }
-                                Button("Check Again") {
-                                    slack.refreshAuthorization()
-                                    store.didConnect(.slack)
-                                }
-                            }
-                        }
-                    } header: {
-                        Text("Reminders access")
-                    }
-                }
-
                 if slack.connection.isConnected {
-                    if let problem = slack.inboxProblem {
+                    if let problem = slack.importProblem {
                         Section {
                             Label(problem, systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(Theme.warning).fixedSize(horizontal: false, vertical: true)
@@ -328,7 +303,6 @@ struct SlackSettings: View {
                 }
             }
             .formStyle(.grouped)
-            .onAppear { slack.refreshAuthorization() }
         } else {
             Form {
                 Section { Text("Sample Slack (-sampleData).").scaledFont(.caption).foregroundStyle(.secondary) }
@@ -345,16 +319,6 @@ struct SlackSettings: View {
         do {
             try await slack.connect(token: token)
             token = ""
-            store.didConnect(.slack)
-        } catch {
-            message = SourceError.from(error, source: .slack).localizedDescription
-        }
-    }
-
-    private func allowReminders(_ slack: SlackConnector) async {
-        message = nil
-        do {
-            try await slack.allowReminders()
             store.didConnect(.slack)
         } catch {
             message = SourceError.from(error, source: .slack).localizedDescription
@@ -525,7 +489,7 @@ struct GeneralSettings: View {
                     Text("Every 30 minutes").tag(30)
                     Text("Only when I refresh").tag(0)
                 }
-                Text("Jira and Slack don't notify Rover of changes, so Rover checks them on this schedule while it's open, and when you press ⌘R. Reminders updates right away.")
+                Text("Jira doesn't notify Rover of changes, so Rover checks it on this schedule while it's open, and when you press ⌘R. Slack tasks and Reminders update right away.")
                     .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             NotificationsSection()

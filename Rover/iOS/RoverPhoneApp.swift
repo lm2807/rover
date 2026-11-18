@@ -17,7 +17,7 @@ struct RoverPhoneApp: App {
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
                     case .active: app.becameActive()
-                    case .background: app.store.flush()
+                    case .background: app.wentToBackground()
                     default: break
                     }
                 }

@@ -92,6 +92,7 @@ final class AppModel {
     @ObservationIgnored private var refreshTask: Task<Void, Never>?
     @ObservationIgnored private let pathMonitor = NWPathMonitor()
     @ObservationIgnored private var remindersDebounce: Task<Void, Never>?
+    @ObservationIgnored private var slackDebounce: Task<Void, Never>?
 
     init() {
         let defaults = UserDefaults.rover
@@ -106,7 +107,7 @@ final class AppModel {
         } else {
             isSample = false
             let jira = JiraConnector()
-            let slack = SlackConnector()
+            let slack = SlackConnector(movesReminders: true)
             let reminders = RemindersConnector()
             self.jira = jira
             self.slack = slack
@@ -127,6 +128,7 @@ final class AppModel {
         window.textScale = { [ui] in ui.textScale }
         #endif
         reminders?.onChange = { [weak self] in self?.remindersChanged() }
+        slack?.onLiveChange = { [weak self] in self?.slackChanged() }
         if !isSample { RoverServices.appStore = store }
         if let view = LaunchOptions.view { ui.view = view }
         notifier.onOpen = { [weak self] id in self?.show(id) }
@@ -151,6 +153,7 @@ final class AppModel {
             pickUpTokens()
             await store.refresh()
             applyLaunchSelection()
+            slack?.goLive()
         }
         scheduleRefresh()
     }
@@ -178,6 +181,7 @@ final class AppModel {
 
     /// When the app comes back to the front, catch up if it's been a while.
     func becameActive() {
+        slack?.goLive()
         notifier.update(store.tasks)
         Task { await notifier.checkAuthorization() }
         if let last = store.lastSync, Date.now.timeIntervalSince(last) < 60 { return }
@@ -222,13 +226,28 @@ final class AppModel {
         }
     }
 
+    /// On iPhone the live connection closes while Rover is in the background; becameActive reopens it.
+    func wentToBackground() {
+        slack?.stopLive()
+        store.flush()
+    }
+
     private func remindersChanged() {
         remindersDebounce?.cancel()
         remindersDebounce = Task {
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
-            // Slack tasks are reminders too.
-            await store.refresh([.reminders, .slack])
+            await store.refresh([.reminders])
+        }
+    }
+
+    /// The Worker said a Slack task changed (on this device or another), or the live connection was just made.
+    private func slackChanged() {
+        slackDebounce?.cancel()
+        slackDebounce = Task {
+            try? await Task.sleep(for: .milliseconds(200))
+            guard !Task.isCancelled else { return }
+            await store.refresh([.slack])
         }
     }
 
