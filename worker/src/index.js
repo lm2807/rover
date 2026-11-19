@@ -3,9 +3,13 @@
 // due date, then saves it as a Slack task and replies with a note only you see. It acts only for
 // the token's owner.
 //
+// Reacting to a message with one of the Rover reacji (:rover:, :rover-1h:, …; worker/emoji/) does
+// the same in one tap: Slack sends the reaction here (Event Subscriptions, /slack/events), the
+// Worker takes the reaction straight off again, so others barely see it, and saves the message.
+//
 // The Worker also keeps your Slack tasks (in the SlackTasks Durable Object, store.js): Rover on
 // the Mac and iPhone reads and changes them here, and hears about changes over /live.
-import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, plain, roverKey, sameText, title, verify } from "./slack.js";
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, plain, reacjiDue, roverKey, sameText, title, verify } from "./slack.js";
 
 export { SlackTasks } from "./store.js";
 
@@ -33,6 +37,11 @@ export default {
       ]) {
         result[name] = await call().then(() => "ok", (error) => error.code ?? "error");
       }
+      // Whether the token has what the reacji need (Slack lists a token's scopes in a header).
+      const scopes = await fetch("https://slack.com/api/auth.test", { method: "POST", headers: { authorization: `Bearer ${env.SLACK_USER_TOKEN}` } })
+        .then((r) => (r.headers.get("x-oauth-scopes") ?? "").split(","), () => []);
+      const missing = ["reactions:read", "reactions:write", "channels:read", "groups:read", "chat:write"].filter((s) => !scopes.includes(s));
+      result.reacji = missing.length ? { missing } : "ok";
       // Whether alerts can be pushed, to how many iPhones, and when the next is due (not part of ok).
       const push = await tasks(env).pushes().catch(() => ({}));
       result.push = { key: env.APNS_KEY && env.APNS_KEY_ID ? "ok" : "missing", ...push };
@@ -40,6 +49,7 @@ export default {
       return Response.json(result, { status: ok ? 200 : 503 });
     }
     if (["/live", "/tasks", "/devices"].includes(url.pathname) || url.pathname.startsWith("/tasks/")) return rover(request, url, env);
+    if (request.method === "POST" && url.pathname === "/slack/events") return events(request, env, ctx);
     if (request.method !== "POST" || url.pathname !== "/slack/interactivity") return new Response("Not found", { status: 404 });
 
     const body = await request.text();
@@ -124,7 +134,7 @@ async function body(request) {
 function answer(result, status = 200) {
   if (result.missing) return new Response("No such task", { status: 404 });
   if (result.error) return Response.json({ error: result.error }, { status: 400 });
-  return Response.json({ task: result.task }, { status: result.existing ? 200 : status });
+  return Response.json({ task: result.task }, { status: result.existing || result.moved ? 200 : status });
 }
 
 /** Messages the shortcut left in the old KV inbox (before 2026-11-17) become tasks. */
@@ -209,8 +219,8 @@ async function ask(payload, env) {
   } catch (error) {
     console.log(`views.open: ${error.code ?? error.message}`);
     await env.INBOX.delete(`draft:${draft.id}`);
-    const added = await save(draft, { title: draft.title }, env);
-    await reply(draft.replyURL, `${added} (Rover couldn't ask for a due date: ${error.message})`);
+    const { note } = await save(draft, { title: draft.title }, env);
+    await reply(draft.replyURL, `${note} (Rover couldn't ask for a due date: ${error.message})`);
   }
 }
 
@@ -263,16 +273,20 @@ async function submit(payload, answer, env) {
     if (payload.user?.id !== (await slack(env, "auth.test", {})).user_id) return;
     const due = answer.picked ? dueAt(new Date(answer.picked * 1000), draft.tz) : chosenDue(answer.choice, new Date(), draft.tz);
     const started = Date.now();
-    const added = await save(draft, { title: answer.title, due }, env);
+    const { note } = await save(draft, { title: answer.title, due }, env);
     await env.INBOX.delete(`draft:${draft.id}`);
-    await reply(draft.replyURL, added);
+    await reply(draft.replyURL, note);
     console.log(`submit: saved and replied in ${Date.now() - started}ms`);
   } catch (error) {
     await reply(draft.replyURL, `Rover couldn't add it. ${error.message}`);
   }
 }
 
-/** Saves the message as a Slack task, with its link and author. Returns the note for Slack. */
+/**
+ * Saves the message as a Slack task, with its link and author; one that's already open keeps its
+ * due date or moves to the new one. Returns whether it's in Rover now, whether it already was, and
+ * the note for Slack.
+ */
 async function save(draft, { title: taskTitle, due }, env) {
   const link = await slack(env, "chat.getPermalink", { channel: draft.channel, message_ts: draft.ts })
     .then((r) => r.permalink)
@@ -281,7 +295,7 @@ async function save(draft, { title: taskTitle, due }, env) {
       console.log(`chat.getPermalink: ${error.code ?? error.message}`);
       return fallbackLink(draft.base, draft.channel, draft.ts, draft.threadTS);
     });
-  if (!link) return "Rover couldn't get a link to that message.";
+  if (!link) return { saved: false, note: "Rover couldn't get a link to that message." };
   // Who wrote it, for the task's notes; the message is still saved without it.
   const author = draft.author
     ? await slack(env, "users.info", { user: draft.author })
@@ -290,8 +304,120 @@ async function save(draft, { title: taskTitle, due }, env) {
     : draft.username;
 
   const saved = await tasks(env).create({ title: taskTitle, text: draft.text, link, author, channel: draft.channelName, due });
-  if (saved.error) return `Rover couldn't add it. ${saved.error}`;
-  if (saved.existing) return `That message is already in Rover: “${saved.task.title}”.`;
+  if (saved.error) return { saved: false, note: `Rover couldn't add it. ${saved.error}` };
+  if (saved.existing) return { saved: true, already: true, note: `Already in Rover: “${saved.task.title}”.` };
+  if (saved.moved) return { saved: true, already: true, note: `Moved “${saved.task.title}” to ${dueLabel(due, draft.tz)}.` };
   const when = due ? `, due ${dueLabel(due, draft.tz)}` : "";
-  return `Added to Rover: “${taskTitle}”${when}.`;
+  return { saved: true, note: `Added to Rover: “${taskTitle}”${when}.` };
+}
+
+/**
+ * Slack's Event Subscriptions: answers its URL check, and hands reactions to `reacted` after
+ * answering, since Slack wants an answer within 3 seconds (and sends the event again otherwise).
+ */
+async function events(request, env, ctx) {
+  const body = await request.text();
+  const ok = await verify(env.SLACK_SIGNING_SECRET, request.headers.get("x-slack-request-timestamp"), body,
+    request.headers.get("x-slack-signature"));
+  if (!ok) return new Response("Bad signature", { status: 401 });
+  let payload;
+  try {
+    payload = JSON.parse(body);
+  } catch {
+    return new Response("Bad payload", { status: 400 });
+  }
+  if (payload.type === "url_verification") return Response.json({ challenge: payload.challenge });
+  // A retry means the first one was answered late; it's already being handled.
+  if (request.headers.get("x-slack-retry-num")) return new Response("", { status: 200 });
+  const event = payload.event;
+  if (payload.type === "event_callback" && event?.type === "reaction_added" && event.item?.type === "message") {
+    ctx.waitUntil(reacted(event, env).catch((error) => console.log(`reacji: ${error.code ?? error.message}`)));
+  }
+  return new Response("", { status: 200 });
+}
+
+// auth.test's answer (who the token is), kept for a while: every reaction you can see arrives here.
+let owner;
+async function me(env) {
+  if (!owner || owner.until < Date.now()) owner = { me: await slack(env, "auth.test", {}), until: Date.now() + 3600 * 1000 };
+  return owner.me;
+}
+
+/**
+ * One of the Rover reacji, added by the token's owner: takes it off the message at once, then saves
+ * the message as a Slack task due when the reacji says. A new task needs no word (the reacji going
+ * away says it); one already in Rover, a moved due date, or a failure gets a note only you see, in
+ * the channel or thread. If even the note can't be posted after a failure, the reacji goes back on.
+ */
+async function reacted(event, env) {
+  const name = event.reaction?.split("::")[0];
+  if (!name?.startsWith("rover")) return;
+  const you = await me(env);
+  // Only the emoji's name and whose it was: never the message.
+  console.log(`reacji: ${name} by ${event.user === you.user_id ? "you" : `someone else (${event.user} vs ${you.user_id})`}`);
+  if (event.user !== you.user_id) return;
+  const reaction = { name: event.reaction, channel: event.item.channel, timestamp: event.item.ts };
+  // One Rover put back after a failure: leave it, or it would go round again.
+  const failed = `reacji-failed:${reaction.channel}:${reaction.timestamp}:${reaction.name}`;
+  if (await env.INBOX.get(failed)) return;
+  let threadTS;
+  const removed = slack(env, "reactions.remove", reaction).then(() => true, (error) => {
+    console.log(`reactions.remove: ${error.code ?? error.message}`);
+    return false;
+  });
+  try {
+    const profile = await slack(env, "users.info", { user: you.user_id });
+    const tz = profile.user?.tz || "UTC";
+    const choice = reacjiDue(name, new Date(), tz);
+    if (!choice) return;
+    const message = await find(env, reaction.channel, reaction.timestamp);
+    const channel = await slack(env, "conversations.info", { channel: reaction.channel }).then((r) => r.channel, () => undefined);
+    const draft = {
+      channel: reaction.channel,
+      channelName: channel && !channel.is_im && !channel.is_mpim ? channel.name : undefined,
+      ts: reaction.timestamp,
+      threadTS: message.thread_ts,
+      text: plain(message.text ?? "").trim(),
+      author: message.user,
+      username: message.username,
+      base: you.url,
+      tz,
+    };
+    // In the thread when the message is a reply.
+    threadTS = message.thread_ts && message.thread_ts !== reaction.timestamp ? message.thread_ts : undefined;
+    const { saved, already, note } = await save(draft, { title: title(message.text) || "Slack message", due: choice.due }, env);
+    if (!saved) throw new Error(note);
+    if (already) await whisper(env, reaction.channel, you.user_id, note, threadTS);
+  } catch (error) {
+    const told = await whisper(env, reaction.channel, you.user_id, `Rover couldn't add that message. ${error.message}`, threadTS);
+    if (!told && await removed) {
+      await env.INBOX.put(failed, "1", { expirationTtl: 600 });
+      await slack(env, "reactions.add", reaction).catch(() => {});
+    }
+    throw error;
+  }
+}
+
+/**
+ * A message only you see, in the channel (or thread) you reacted in; posted as you (chat:write).
+ * Returns whether it was posted; Slack's error code goes to the log.
+ */
+async function whisper(env, channel, user, text, threadTS) {
+  return slack(env, "chat.postEphemeral", { channel, user, text, ...(threadTS && { thread_ts: threadTS }) })
+    .then(() => true, (error) => {
+      console.log(`chat.postEphemeral: ${error.code ?? error.message}`);
+      return false;
+    });
+}
+
+/** The message a reaction is on, whether it's in the channel or in a thread. */
+async function find(env, channel, ts) {
+  const history = await slack(env, "conversations.history", { channel, latest: ts, oldest: ts, inclusive: "true", limit: "1" });
+  const top = history.messages?.find((m) => m.ts === ts);
+  if (top) return top;
+  // A reply: conversations.replies takes any message in a thread and returns the thread.
+  const replies = await slack(env, "conversations.replies", { channel, ts, limit: "1000" });
+  const reply = replies.messages?.find((m) => m.ts === ts);
+  if (!reply) throw new Error("Slack didn't return that message.");
+  return reply;
 }

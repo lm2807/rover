@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, roverKey, sameText, title, verify, zonedDate } from "../src/slack.js";
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, reacjiDue, roverKey, sameText, title, verify, zonedDate } from "../src/slack.js";
 
 test("titles come from the first line, without Slack markup", () => {
   assert.equal(title("\n  Ping <@U123> about <https://a.example|the doc> &amp; more\nsecond"), "Ping @someone about the doc & more");
@@ -57,4 +57,19 @@ test("wall-clock times survive a daylight saving change", () => {
   // 9 AM on Oct 31 2026, still UTC-7.
   assert.equal(zonedDate("America/Los_Angeles", 2026, 10, 31, 9, 0).toISOString(), "2026-10-31T16:00:00.000Z");
   assert.equal(dueLabel(dueAt(new Date("2026-11-12T23:30:00Z"), "America/Los_Angeles"), "America/Los_Angeles"), "Thu, Nov 12, 3:30 PM");
+});
+
+test("each reacji sets its due date, in the user's zone", () => {
+  const tz = "America/Los_Angeles";
+  // Wednesday, Nov 18 2026, 10:00:20 AM in Los Angeles.
+  const now = new Date(Date.UTC(2026, 10, 18, 18, 0, 20));
+  assert.deepEqual(reacjiDue("rover", now, tz), { due: undefined });
+  assert.equal(reacjiDue("rover-1h", now, tz).due.time, Date.UTC(2026, 10, 18, 19, 0) / 1000);
+  assert.equal(reacjiDue("rover-3h", now, tz).due.time, Date.UTC(2026, 10, 18, 21, 0) / 1000);
+  assert.deepEqual(reacjiDue("rover-tomorrow", now, tz).due, { day: "2026-11-19", time: Date.UTC(2026, 10, 19, 17, 0) / 1000 });
+  assert.deepEqual(reacjiDue("rover-monday", now, tz).due, { day: "2026-11-23", time: Date.UTC(2026, 10, 23, 17, 0) / 1000 });
+  // On a Sunday, next Monday is tomorrow; on a Monday, it's a week away.
+  assert.equal(reacjiDue("rover-monday", new Date(Date.UTC(2026, 10, 22, 18)), tz).due.day, "2026-11-23");
+  assert.equal(reacjiDue("rover-monday", new Date(Date.UTC(2026, 10, 23, 18)), tz).due.day, "2026-11-30");
+  assert.equal(reacjiDue("thumbsup", now, tz), null);
 });

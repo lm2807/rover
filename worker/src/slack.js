@@ -138,3 +138,25 @@ export function chosenDue(value, now, tz) {
   if (choice.after === undefined) return choice;
   return dueAt(new Date(Math.round((now.getTime() + choice.after * 1000) / 60000) * 60000), tz);
 }
+
+/**
+ * The Add to Rover reacji, and the due date each sets (the shortcut's quick choices): rover (none),
+ * rover-1h, rover-3h, rover-tomorrow (9 AM) and rover-monday (9 AM next Monday; tomorrow on a
+ * Sunday). Returns { due } for one of them (due undefined for plain rover), or null for any other.
+ */
+export function reacjiDue(name, now, tz) {
+  const options = dueOptions(now, tz);
+  const nineAM = (n) => {
+    const today = localParts(now, tz);
+    const day = new Date(Date.UTC(today.y, today.m - 1, today.d + n));
+    return dueAt(zonedDate(tz, day.getUTCFullYear(), day.getUTCMonth() + 1, day.getUTCDate(), 9, 0), tz);
+  };
+  switch (name) {
+    case "rover": return { due: undefined };
+    case "rover-1h": return { due: chosenDue(options[1].value, now, tz) };
+    case "rover-3h": return { due: chosenDue(options[2].value, now, tz) };
+    case "rover-tomorrow": return { due: nineAM(1) };
+    case "rover-monday": return { due: nineAM((8 - localParts(now, tz).weekday) % 7 || 7) };
+    default: return null;
+  }
+}

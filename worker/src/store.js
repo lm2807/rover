@@ -143,8 +143,9 @@ export class SlackTasks extends DurableObject {
   }
 
   /**
-   * Adds a task. A message that's already an open task isn't added twice: that task comes back.
-   * Returns `{ task }` or `{ error }`.
+   * Adds a task. A message that's already an open task isn't added twice: that task comes back
+   * (`existing`), or, given a different due date, moves to it (`moved`).
+   * Returns `{ task }`, `{ task, existing }`, `{ task, moved }` or `{ error }`.
    */
   async create(input) {
     const now = Date.now() / 1000;
@@ -152,7 +153,13 @@ export class SlackTasks extends DurableObject {
     if (row.error) return row;
     if (row.link) {
       const open = this.sql.exec("SELECT * FROM tasks WHERE link = ? AND completed_at IS NULL LIMIT 1", row.link).toArray()[0];
-      if (open) return { task: wire(open), existing: true };
+      if (open) {
+        if (row.due_day && (open.due_day !== row.due_day || open.due_time !== row.due_time)) {
+          const moved = await this.update(open.id, { due: { day: row.due_day, time: row.due_time ?? undefined } });
+          return moved.task ? { task: moved.task, moved: true } : moved;
+        }
+        return { task: wire(open), existing: true };
+      }
     }
     row = withAlert(row, null, this.timeZone, now);
     this.insert(row);

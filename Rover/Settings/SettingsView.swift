@@ -230,10 +230,10 @@ struct SlackSettings: View {
     /// The message shortcut's ID in the app manifest (the Worker answers it; see worker/src/index.js).
     static let shortcutCallbackID = "rover_add_to_list"
     /// Where Slack sends the shortcut: the rover-slack Worker (Config.xcconfig's ROVER_SLACK_WORKER).
-    static let shortcutURL: String = {
-        let host = Bundle.main.object(forInfoDictionaryKey: "RoverSlackWorker") as? String ?? ""
-        return "https://\(host)/slack/interactivity"
-    }()
+    static let shortcutURL = "https://\(workerHost)/slack/interactivity"
+    /// Where Slack sends reactions, for the Rover reacji (the Worker's Event Subscriptions).
+    static let eventsURL = "https://\(workerHost)/slack/events"
+    private static var workerHost: String { Bundle.main.object(forInfoDictionaryKey: "RoverSlackWorker") as? String ?? "" }
     @Environment(AppModel.self) private var app
     @Environment(TaskStore.self) private var store
     @Environment(\.openURL) private var openURL
@@ -242,6 +242,8 @@ struct SlackSettings: View {
     @State private var busy = false
     @State private var message: String?
     @State private var copied = false
+    /// Showing the token field while connected, to put in a new token (after reinstalling the Slack app).
+    @State private var replacing = false
 
     var body: some View {
         if let slack = app.slack {
@@ -257,7 +259,7 @@ struct SlackSettings: View {
                     Text("How Slack works in Rover")
                 }
 
-                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil {
+                if !slack.connection.isConnected || store.status[.slack]?.authProblem != nil || replacing {
                     Section {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("1. Create a Slack app from Rover's manifest (it asks to read messages you add, and adds the Add to Rover shortcut).")
@@ -280,6 +282,13 @@ struct SlackSettings: View {
                         HStack {
                             Spacer()
                             if busy { ProgressView().controlSize(.small) }
+                            if replacing {
+                                Button("Cancel") {
+                                    replacing = false
+                                    token = ""
+                                    message = nil
+                                }
+                            }
                             Button(slack.connection.isConnected ? "Reconnect" : "Connect") { Task { await connect(slack) } }
                                 .keyboardShortcut(.defaultAction)
                                 .disabled(busy || token.isEmpty)
@@ -287,8 +296,18 @@ struct SlackSettings: View {
                     } header: {
                         Text("Connect Slack")
                     } footer: {
-                        Text("The token stays in iCloud Keychain. Rover uses it to read a linked message's text, and to prove to the Worker that your Slack tasks are yours.")
+                        Text("Reinstalling the Slack app with new permissions gives you a new token: put it here and in the Worker (wrangler secret put SLACK_USER_TOKEN), since the two have to match. The token stays in iCloud Keychain. Rover uses it to read a linked message's text, and to prove to the Worker that your Slack tasks are yours.")
                             .scaledFont(.caption).foregroundStyle(.secondary)
+                    }
+                }
+
+                if slack.connection.isConnected && !replacing && store.status[.slack]?.authProblem == nil {
+                    Section {
+                        HStack {
+                            Text("Connected with a User OAuth Token.").scaledFont(.callout)
+                            Spacer()
+                            Button("Use a New Token…") { replacing = true }
+                        }
                     }
                 }
 
@@ -319,15 +338,19 @@ struct SlackSettings: View {
         do {
             try await slack.connect(token: token)
             token = ""
+            replacing = false
             store.didConnect(.slack)
         } catch {
             message = SourceError.from(error, source: .slack).localizedDescription
         }
     }
 
-    /// The user-token scopes Rover uses (reading messages you add, and their authors' names),
-    /// plus the message shortcut, which Slack requires a bot user and the bot `commands` scope
-    /// for; Rover never uses the bot token.
+    /// The user-token scopes Rover uses (reading messages you add, their authors' names and
+    /// channels' names, the Rover reacji: hearing them and taking them off again, and posting a note
+    /// only you see when one finds the message already in Rover), plus the
+    /// message shortcut, which Slack requires a bot user and the bot `commands` scope for; Rover
+    /// never uses the bot token. Slack sends your reactions to the Worker (user events), which
+    /// ignores any but the Rover reacji, and anyone else's.
     /// Slack sends the shortcut to the rover-slack Worker (worker/), so it works any time.
     /// Org-ready, so on Enterprise Grid it can be installed for the whole org: a
     /// workspace-only install offers the shortcut only in that workspace's channels.
@@ -354,7 +377,16 @@ struct SlackSettings: View {
           - groups:history
           - im:history
           - mpim:history
+          - channels:read
+          - groups:read
+          - reactions:read
+          - reactions:write
+          - chat:write
     settings:
+      event_subscriptions:
+        request_url: \(SlackSettings.eventsURL)
+        user_events:
+          - reaction_added
       interactivity:
         is_enabled: true
         request_url: \(SlackSettings.shortcutURL)

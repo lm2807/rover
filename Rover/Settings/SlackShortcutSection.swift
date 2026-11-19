@@ -1,8 +1,8 @@
 import SwiftUI
 
-/// "Add to Rover" in Slack's message menu, on any device, any time. Slack sends the shortcut to
-/// the rover-slack Worker (worker/), which keeps the message until Rover collects it as a Slack
-/// task. This section explains the one-time setup and checks the Worker.
+/// "Add to Rover" in Slack's message menu, and the Rover reacji, on any device, any time. Slack
+/// sends both to the rover-slack Worker (worker/), which saves the message as a Slack task. This
+/// section explains the one-time setup and checks the Worker.
 struct SlackShortcutSection: View {
     @Environment(\.openURL) private var openURL
     @State private var copied = false
@@ -16,8 +16,9 @@ struct SlackShortcutSection: View {
         Section {
             statusLabel
             VStack(alignment: .leading, spacing: 6) {
-                Text("In Slack, on a message choose More actions (⋯ on the Mac, press and hold on iPhone), then Add to Rover. It becomes a Slack task, linked back to the message, the next time Rover refreshes on your Mac or iPhone.")
-                Text("Setup, once: in your Rover Slack app, open App Manifest, replace it with Rover's, save, and reinstall the app when Slack asks.")
+                Text("In Slack, on a message choose More actions (⋯ on the Mac, press and hold on iPhone), then Add to Rover. It becomes a Slack task, linked back to the message, in Rover on your Mac and iPhone at once.")
+                Text("Faster: react with :rover: (no due date), :rover-1h:, :rover-3h:, :rover-tomorrow: or :rover-monday: (9 AM). Rover takes the reaction off again straight away, so others barely see it. On a message already in Rover, a different one moves its due date; Rover tells you so (and about anything that goes wrong) in a note only you see.")
+                Text("Setup, once: in your Rover Slack app, open App Manifest, replace it with Rover's, save, and reinstall the app when Slack asks. For the reactions, add the five custom emoji from worker/emoji in Rover's repository, with those names.")
                 HStack {
                     Button(copied ? "Copied" : "Copy Manifest") {
                         Clipboard.copy(SlackSettings.manifest)
@@ -32,7 +33,7 @@ struct SlackShortcutSection: View {
         } header: {
             Text("Message shortcut")
         } footer: {
-            Text("A small Cloudflare Worker answers the shortcut, so it works even when Rover isn't open. It holds each message until Rover collects it (at most 30 days), keeps your Slack token as a secret, and only acts for you, even though Slack shows the shortcut to everyone in the org.")
+            Text("A small Cloudflare Worker answers the shortcut and the reactions, so they work even when Rover isn't open. It keeps your Slack tasks and your Slack token (as a secret), and only acts for you, even though Slack shows the shortcut to everyone in the org.")
                 .scaledFont(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
         }
         .task { await check() }

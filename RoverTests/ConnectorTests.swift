@@ -151,6 +151,8 @@ struct SlackTests {
         #expect(manifest.contains("socket_mode_enabled: false"))
         #expect(manifest.contains("request_url: https://rover-slack.danberman.workers.dev/slack/interactivity"))
         #expect(manifest.contains("- commands"))
+        #expect(manifest.contains("request_url: https://rover-slack.danberman.workers.dev/slack/events"))
+        #expect(manifest.contains("- reaction_added") && manifest.contains("- reactions:write") && manifest.contains("- chat:write"))
         #expect(manifest.contains("org_deploy_enabled: true"))
         #expect(!manifest.contains("lists:"))
     }
