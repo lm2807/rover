@@ -176,6 +176,12 @@ final class SlackConnector: SourceConnector {
 
     // MARK: - Push
 
+    /// A reminder or Jira issue changed: the Worker wakes Rover on the iPhone in the background to
+    /// update its badge (Slack tasks need no help; the Worker sees those change itself).
+    func wakeOtherDevices() async {
+        try? await server().wakeOtherDevices()
+    }
+
     /// Gives the Worker this iPhone's push token (from APNs) and time zone, so it alerts when a
     /// Slack task comes due even if Rover here hasn't run since the task was added.
     func registerDevice(_ deviceToken: Data) async {

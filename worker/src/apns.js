@@ -1,4 +1,5 @@
-// Sends "a Slack task is due" to your iPhone through Apple's push service (APNs), from the same
+// Sends "a Slack task is due" (and the silent "something changed" wake-up) to your iPhone through
+// Apple's push service (APNs), from the same
 // team key as Apollo's (APNS_KEY, APNS_KEY_ID secrets; one key serves every app in the team).
 //
 // Apple only sees that a task is due and its ID: the title is filled in on the iPhone by Rover's
@@ -26,17 +27,25 @@ export function dueAlert(id) {
 }
 
 /**
+ * A silent push: wakes Rover on the iPhone in the background for a few seconds, so it fetches
+ * every source again and sets the badge to match. Shows nothing.
+ */
+export function wake() {
+  return { background: true, payload: { aps: { "content-available": 1 } } };
+}
+
+/**
  * @param device { token, environment } as the app registered it; `environment` is updated when
  *   the other one turns out to be right.
  * @returns "sent", "gone" (the device unregistered; forget it), or throws.
  */
-export async function send(env, device, { id, payload }) {
-  let response = await post(env, device.environment, device.token, id, payload);
+export async function send(env, device, { id, payload, background }) {
+  let response = await post(env, device.environment, device.token, id, payload, background);
   let why = response.ok ? "" : await reason(response);
   if (response.status === 400 && why === "BadDeviceToken") {
     // A development build's token sent to production, or the other way round.
     const other = device.environment === "production" ? "sandbox" : "production";
-    response = await post(env, other, device.token, id, payload);
+    response = await post(env, other, device.token, id, payload, background);
     why = response.ok ? "" : await reason(response);
     if (response.ok) device.environment = other;
   }
@@ -45,12 +54,13 @@ export async function send(env, device, { id, payload }) {
   throw new Error(`APNs ${response.status} ${why}`);
 }
 
-async function post(env, environment, token, id, payload) {
+async function post(env, environment, token, id, payload, background) {
   const headers = {
     authorization: `bearer ${await jwt(env)}`,
     "apns-topic": env.APNS_TOPIC,
-    "apns-push-type": "alert",
-    "apns-priority": "10",
+    // Apple requires priority 5 for a silent push.
+    "apns-push-type": background ? "background" : "alert",
+    "apns-priority": background ? "5" : "10",
   };
   // At most 64 bytes; it becomes the notification's identifier on the device.
   if (id && new TextEncoder().encode(id).length <= 64) headers["apns-collapse-id"] = id;

@@ -14,8 +14,9 @@ enabled = true
 APNS_TEAM_ID = "697LXDJ4N3"
 APNS_TOPIC = "com.danberman.rover"
 
-# Messages waiting in the shortcut's window (draft:<id>, for an hour). Until 2026-11-17 it also
-# held messages for Rover to collect (msg:<id>); GET /tasks moves any left over into SlackTasks.
+# Messages waiting in the shortcut's window (draft:<id>, for an hour), and a reacji Rover put back
+# after a failure (reacji-failed:…, 10 minutes). Until 2026-11-17 it also held messages for Rover
+# to collect (msg:<id>); all of them have since moved into SlackTasks.
 [[kv_namespaces]]
 binding = "INBOX"
 id = "43282c0bcd454d6ba08b3a84b909a3a9"   # npx wrangler kv namespace create INBOX

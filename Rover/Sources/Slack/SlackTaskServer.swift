@@ -86,7 +86,13 @@ struct SlackTaskServer {
 
     /// The live connection: the Worker says "changed" on it whenever a task does.
     var liveRequest: URLRequest? {
-        guard let host = Self.host, let url = URL(string: "wss://\(host)/live") else { return nil }
+        #if os(iOS)
+        // While the iPhone's is open, Rover is in front there and the Worker doesn't wake it.
+        let path = "live?platform=ios"
+        #else
+        let path = "live"
+        #endif
+        guard let host = Self.host, let url = URL(string: "wss://\(host)/\(path)") else { return nil }
         var request = URLRequest(url: url)
         request.setValue(Self.key(token: token), forHTTPHeaderField: "X-Rover-Key")
         return request
@@ -118,6 +124,11 @@ struct SlackTaskServer {
     /// Asks the Worker to push due alerts to this iPhone. `environment` is "sandbox" or "production".
     func registerDevice(token: String, environment: String, timeZone: String) async throws {
         _ = try await send("devices", method: "PUT", json: ["token": token, "environment": environment, "platform": "ios", "timeZone": timeZone])
+    }
+
+    /// Asks the Worker to wake Rover on the iPhone, so its badge counts a change only the Mac saw.
+    func wakeOtherDevices() async throws {
+        _ = try await send("wake", method: "POST")
     }
 
     /// Adds tasks moved in from elsewhere; ones already moved in (by importKey) aren't added again.

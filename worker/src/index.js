@@ -48,7 +48,7 @@ export default {
       const ok = [result.token, result.drafts, result.tasks].every((r) => r === "ok");
       return Response.json(result, { status: ok ? 200 : 503 });
     }
-    if (["/live", "/tasks", "/devices"].includes(url.pathname) || url.pathname.startsWith("/tasks/")) return rover(request, url, env);
+    if (["/live", "/tasks", "/devices", "/wake"].includes(url.pathname) || url.pathname.startsWith("/tasks/")) return rover(request, url, env);
     if (request.method === "POST" && url.pathname === "/slack/events") return events(request, env, ctx);
     if (request.method !== "POST" || url.pathname !== "/slack/interactivity") return new Response("Not found", { status: 404 });
 
@@ -93,6 +93,7 @@ function tasks(env) {
  *   PATCH /tasks/<id>          {title?, due? (null clears it), completed?}
  *   GET /live                  a WebSocket that says "changed" when any task does
  *   PUT /devices               {token, environment, platform, timeZone}: push due alerts to this iPhone
+ *   POST /wake                 a reminder or Jira issue changed: wake the iPhone to update its badge
  */
 async function rover(request, url, env) {
   if (!env.SLACK_USER_TOKEN || !sameText(request.headers.get("x-rover-key"), await roverKey(env.SLACK_USER_TOKEN))) {
@@ -100,15 +101,16 @@ async function rover(request, url, env) {
   }
   const store = tasks(env);
   if (url.pathname === "/live") return store.fetch(request);
+  if (url.pathname === "/wake" && request.method === "POST") {
+    await store.wake();
+    return new Response(null, { status: 204 });
+  }
   if (url.pathname === "/devices" && request.method === "PUT") {
     const result = await store.register(await body(request));
     return result.error ? Response.json(result, { status: 400 }) : Response.json(result);
   }
   if (url.pathname === "/tasks") {
-    if (request.method === "GET") {
-      await moveInbox(env, store);
-      return Response.json({ tasks: await store.list() });
-    }
+    if (request.method === "GET") return Response.json({ tasks: await store.list() });
     if (request.method === "POST") return answer(await store.create(await body(request)), 201);
   }
   if (url.pathname === "/tasks/import" && request.method === "POST") {
@@ -135,15 +137,6 @@ function answer(result, status = 200) {
   if (result.missing) return new Response("No such task", { status: 404 });
   if (result.error) return Response.json({ error: result.error }, { status: 400 });
   return Response.json({ task: result.task }, { status: result.existing || result.moved ? 200 : status });
-}
-
-/** Messages the shortcut left in the old KV inbox (before 2026-11-17) become tasks. */
-async function moveInbox(env, store) {
-  const page = await env.INBOX.list({ prefix: "msg:" });
-  if (!page.keys.length) return;
-  const messages = (await Promise.all(page.keys.map((key) => env.INBOX.get(key.name, "json")))).filter(Boolean);
-  await store.import(messages.map((m) => ({ ...m, importKey: `inbox:${m.id}`, createdAt: Date.parse(m.addedAt) / 1000 || undefined })));
-  await Promise.all(page.keys.map((key) => env.INBOX.delete(key.name)));
 }
 
 /** Posts a note only you see, through Slack's reply address for the shortcut. */

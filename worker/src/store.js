@@ -6,14 +6,21 @@
 // It also announces tasks as they come due: an alarm wakes it at the next due time, and it pushes
 // an alert to each iPhone that registered (PUT /devices), so the alert comes even when Rover on
 // the iPhone hasn't run since the task was added or changed.
+//
+// And it wakes Rover on the iPhone in the background when something changes there (a Slack task
+// here, or a reminder or Jira issue the Mac saw: POST /wake), so its badge stays right. iOS
+// suspends Rover in the background and nothing else would tell it. See requestWake.
 import { DurableObject } from "cloudflare:workers";
-import { dueAlert, send } from "./apns.js";
+import { dueAlert, send, wake as silentPush } from "./apns.js";
 import { changedRow, DONE_DAYS, newRow, wire, withAlert } from "./tasks.js";
 
 const COLUMNS = ["id", "title", "text", "link", "author", "channel", "due_day", "due_time", "completed_at", "created_at", "updated_at", "import_key",
   "alert_at", "alerted_at"];
 // Not yet announced: when the alarm should next wake up for it.
 const WAITING = "completed_at IS NULL AND alert_at IS NOT NULL AND (alerted_at IS NULL OR alerted_at != alert_at)";
+// Seconds a wake-up waits, so a burst of changes wakes the iPhone once (Apple holds back silent
+// pushes sent too often), and iCloud has a moment to bring a reminder changed on the Mac.
+const WAKE_DELAY = 30;
 
 export class SlackTasks extends DurableObject {
   constructor(ctx, env) {
@@ -51,7 +58,9 @@ export class SlackTasks extends DurableObject {
   async fetch(request) {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket") return new Response("Expected a WebSocket", { status: 426 });
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server);
+    // The iPhone's socket is open only while Rover is in front, when it needs no waking.
+    const platform = new URL(request.url).searchParams.get("platform");
+    this.ctx.acceptWebSocket(server, platform === "ios" ? ["ios"] : []);
     // Rover fetches on "hello" too, to catch up on anything it missed while it wasn't connected.
     server.send("hello");
     return new Response(null, { status: 101, webSocket: client });
@@ -110,9 +119,46 @@ export class SlackTasks extends DurableObject {
     return { ok: true };
   }
 
-  /** Announces every task whose time has come, then sleeps until the next. */
+  /** When a wake-up is waiting to go (seconds), or null. */
+  get wakeAt() {
+    const value = this.sql.exec("SELECT value FROM settings WHERE key = 'wakeAt'").toArray()[0]?.value;
+    return value == null ? null : Number(value);
+  }
+
+  /** Something changed that the iPhone's badge may count: wake it in WAKE_DELAY, unless already due to. */
+  requestWake() {
+    if (this.wakeAt != null) return;
+    this.sql.exec("INSERT OR REPLACE INTO settings (key, value) VALUES ('wakeAt', ?)", String(Date.now() / 1000 + WAKE_DELAY));
+  }
+
+  /** POST /wake: the Mac saw a reminder or Jira issue change. */
+  async wake() {
+    this.requestWake();
+    await this.arm();
+  }
+
+  /** The waiting wake-up, to every iPhone without Rover open. Never retried: the next change sends another. */
+  async sendWake() {
+    this.sql.exec("DELETE FROM settings WHERE key = 'wakeAt'");
+    if (!this.env.APNS_KEY || !this.env.APNS_KEY_ID) return;
+    if (this.ctx.getWebSockets("ios").length) return console.log("wake: skipped, Rover is open on the iPhone");
+    for (const device of this.sql.exec("SELECT * FROM devices WHERE platform = 'ios'").toArray()) {
+      try {
+        const result = await send(this.env, device, silentPush());
+        console.log(`wake: ${result}`);
+        if (result === "gone") this.sql.exec("DELETE FROM devices WHERE token = ?", device.token);
+        else this.sql.exec("UPDATE devices SET environment = ? WHERE token = ?", device.environment, device.token);
+      } catch (error) {
+        console.log(`wake: ${error.message}`);
+      }
+    }
+  }
+
+  /** Announces every task whose time has come, and sends a waiting wake-up, then sleeps until the next. */
   async alarm() {
     const now = Date.now() / 1000;
+    const wakeAt = this.wakeAt;
+    if (wakeAt != null && wakeAt <= now + 1) await this.sendWake();
     const due = this.sql.exec(`SELECT * FROM tasks WHERE ${WAITING} AND alert_at <= ?`, now + 1).toArray();
     // Without Apple's key there's no one to tell: mark them announced rather than retrying forever.
     const devices = this.env.APNS_KEY && this.env.APNS_KEY_ID ? this.sql.exec("SELECT * FROM devices").toArray() : [];
@@ -135,9 +181,10 @@ export class SlackTasks extends DurableObject {
     await this.arm();
   }
 
-  /** Wakes the object at the next task's alert time, if there is one. */
+  /** Wakes the object at the next task's alert time or waiting wake-up, if there is one. */
   async arm() {
-    const next = this.sql.exec(`SELECT MIN(alert_at) AS at FROM tasks WHERE ${WAITING}`).one().at;
+    const times = [this.sql.exec(`SELECT MIN(alert_at) AS at FROM tasks WHERE ${WAITING}`).one().at, this.wakeAt].filter((t) => t != null);
+    const next = times.length ? Math.min(...times) : null;
     if (next == null) await this.ctx.storage.deleteAlarm();
     else await this.ctx.storage.setAlarm(Math.max(next * 1000, Date.now()));
   }
@@ -163,8 +210,8 @@ export class SlackTasks extends DurableObject {
     }
     row = withAlert(row, null, this.timeZone, now);
     this.insert(row);
-    await this.arm();
     this.changed();
+    await this.arm();
     return { task: wire(row) };
   }
 
@@ -177,8 +224,8 @@ export class SlackTasks extends DurableObject {
     if (next.error) return next;
     next = withAlert(next, row, this.timeZone, now);
     this.write(next);
-    await this.arm();
     this.changed();
+    await this.arm();
     return { task: wire(next) };
   }
 
@@ -197,8 +244,8 @@ export class SlackTasks extends DurableObject {
       added += 1;
     }
     if (added) {
-      await this.arm();
       this.changed();
+      await this.arm();
     }
     return { added };
   }
@@ -216,8 +263,9 @@ export class SlackTasks extends DurableObject {
     this.sql.exec(`INSERT INTO tasks (${COLUMNS.join(", ")}) VALUES (${COLUMNS.map(() => "?").join(", ")})`, ...COLUMNS.map((c) => row[c] ?? null));
   }
 
-  /** Tells every open Rover to fetch again. */
+  /** Tells every open Rover to fetch again, and wakes the iPhone if Rover isn't open there (arm() sends it). */
   changed() {
+    this.requestWake();
     for (const ws of this.ctx.getWebSockets()) {
       try { ws.send("changed"); } catch {}
     }

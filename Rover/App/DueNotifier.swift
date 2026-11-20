@@ -138,6 +138,12 @@ final class DueNotifier: NSObject {
         }
     }
 
+    /// Waits until the badge and notifications match the last update, for a background wake-up
+    /// that has to finish before iOS suspends Rover again.
+    func settle() async {
+        await applying?.value
+    }
+
     func checkAuthorization() async {
         guard isLive else { return }
         authorization = await center.notificationSettings().authorizationStatus

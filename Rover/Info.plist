@@ -11,5 +11,15 @@
 	<!-- Where Slack's "Add to Rover" shortcut is answered (Config.xcconfig). See SlackSettings.manifest. -->
 	<key>RoverSlackWorker</key>
 	<string>$(ROVER_SLACK_WORKER)</string>
+	<!-- iPhone: woken in the background to keep the badge right (see PushDelegate); the Mac ignores these. -->
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>fetch</string>
+		<string>remote-notification</string>
+	</array>
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).refresh</string>
+	</array>
 </dict>
 </plist>

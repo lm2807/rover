@@ -146,6 +146,9 @@ final class AppModel {
         }
         #if os(macOS)
         inbox?.start()
+        #else
+        // Set before a push can arrive, even when iOS launched Rover in the background for one.
+        if !isSample { PushDelegate.onWake = { [weak self] in await self?.catchUp() } }
         #endif
         watchDueDates()
         Task {
@@ -153,7 +156,8 @@ final class AppModel {
             pickUpTokens()
             await store.refresh()
             applyLaunchSelection()
-            slack?.goLive()
+            // Launched in the background to catch up (see catchUp): becameActive opens it if Rover comes to the front.
+            if !isInBackground { slack?.goLive() }
             registerForPushes()
         }
         scheduleRefresh()
@@ -197,6 +201,20 @@ final class AppModel {
         Task { [store, notifier] in
             for await tasks in Observations({ store.tasks }) { notifier.update(tasks) }
         }
+        #if os(macOS)
+        // Rover on the iPhone sleeps in the background, so its badge can't see a reminder or Jira issue
+        // change: when one does here, the Worker wakes it to look. Slack tasks it already wakes it for.
+        Task { [store, slack] in
+            var last: Set<String>?
+            for await tasks in Observations({ store.tasks }) {
+                let open = Set(tasks.filter { $0.id.source != .slack && TaskQuery.isOpen($0, slidingAway: []) }
+                    .map { "\($0.id) \(String(describing: $0.item.due))" })
+                defer { last = open }
+                guard let last, last != open else { continue }
+                await slack?.wakeOtherDevices()
+            }
+        }
+        #endif
         NotificationCenter.default.addObserver(forName: .NSCalendarDayChanged, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self.map { $0.notifier.update($0.store.tasks) } }
         }
@@ -245,6 +263,30 @@ final class AppModel {
     func wentToBackground() {
         slack?.stopLive()
         store.flush()
+        #if os(iOS)
+        PushDelegate.scheduleRefresh()
+        #endif
+    }
+
+    /// Woken in the background (a silent push from the Worker, or background refresh): fetches every
+    /// source and sets the badge to match, before iOS suspends Rover again.
+    func catchUp() async {
+        pickUpTokens()
+        await store.refresh()
+        // A refresh already running (a launch in the background starts one) finishes on its own.
+        let deadline = Date.now.addingTimeInterval(20)
+        while store.isSyncing, Date.now < deadline { try? await Task.sleep(for: .milliseconds(200)) }
+        notifier.update(store.tasks)
+        await notifier.settle()
+        store.flush()
+    }
+
+    private var isInBackground: Bool {
+        #if os(iOS)
+        UIApplication.shared.applicationState == .background
+        #else
+        false
+        #endif
     }
 
     private func remindersChanged() {
