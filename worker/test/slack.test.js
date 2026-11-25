@@ -1,10 +1,19 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, reacjiDue, roverKey, sameText, title, verify, zonedDate } from "../src/slack.js";
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, mentioned, plain, reacjiDue, roverKey, sameText, shownName, title, verify, zonedDate } from "../src/slack.js";
 
 test("titles come from the first line, without Slack markup", () => {
   assert.equal(title("\n  Ping <@U123> about <https://a.example|the doc> &amp; more\nsecond"), "Ping @someone about the doc & more");
   assert.equal(title(""), "");
+});
+
+test("mentions read as the names Slack shows", () => {
+  const text = "Hi <@U0ABCDEF12>. Ask <@W0GRID|kim> and <@U9UNKNOWN>, then <@U0ABCDEF12> again";
+  assert.deepEqual(mentioned(text), ["U0ABCDEF12", "W0GRID", "U9UNKNOWN"]);
+  assert.equal(plain(text, { U0ABCDEF12: "janed" }), "Hi @janed. Ask @kim and @someone, then @janed again");
+  assert.equal(title(text, undefined, { U0ABCDEF12: "janed" }), "Hi @janed. Ask @kim and @someone, then @janed again");
+  assert.equal(shownName({ name: "jane.doe", real_name: "Jane Doe", profile: { display_name: "janed", real_name: "Jane Doe" } }), "janed");
+  assert.equal(shownName({ name: "jane.doe", profile: { display_name: "", real_name: "Jane Doe" } }), "Jane Doe");
 });
 
 test("builds a message link when Slack won't", () => {

@@ -227,6 +227,14 @@ struct SlackTests {
                 == "Can you check the doc with @someone & #ops?")
     }
 
+    @Test func mentionsReadAsTheNamesSlackShows() {
+        let text = "Hi <@U0ABCDEF12>. Ask <@W0GRID|kim> and <@U9UNKNOWN>, then <@U0ABCDEF12> again"
+        #expect(SlackText.mentioned(text) == ["U0ABCDEF12", "W0GRID", "U9UNKNOWN"])
+        #expect(SlackText.plain(text, names: ["U0ABCDEF12": "janed"]) == "Hi @janed. Ask @kim and @someone, then @janed again")
+        #expect(SlackText.shownName(["name": "jane.doe", "profile": ["display_name": "janed", "real_name": "Jane Doe"]]) == "janed")
+        #expect(SlackText.shownName(["name": "jane.doe", "profile": ["display_name": "", "real_name": "Jane Doe"]]) == "Jane Doe")
+    }
+
     @Test func revokedTokenAsksToReconnect() {
         #expect(SlackConnector.error(code: "token_revoked", needed: nil).isAuthProblem)
         #expect(SlackConnector.error(code: "missing_scope", needed: "channels:history").localizedDescription.contains("channels:history"))

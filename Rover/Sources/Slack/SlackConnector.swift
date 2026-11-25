@@ -277,10 +277,22 @@ final class SlackConnector: SourceConnector {
                 author = [info.dict("profile")?.string("real_name"), info.string("real_name"), info.string("name")]
                     .compactMap { $0 }.first { !$0.isEmpty }
             }
-            return (SlackText.plain(text).trimmingCharacters(in: .whitespacesAndNewlines), author)
+            return (SlackText.plain(text, names: await names(in: text)).trimmingCharacters(in: .whitespacesAndNewlines), author)
         } catch SourceError.notFound {
             throw SourceError.notFound("Rover can't read that message. Check that you're in the channel and that Rover's Slack app has the history permissions.")
         }
+    }
+
+    /// The names of the people a message mentions, so its task reads "@dan" rather than "@someone".
+    /// Someone Slack won't look up is left out and stays @someone.
+    private func names(in text: String) async -> [String: String] {
+        var names: [String: String] = [:]
+        for id in SlackText.mentioned(text).prefix(20) {
+            if let user = try? await call("users.info", form: ["user": id]).dict("user"), let name = SlackText.shownName(user) {
+                names[id] = name
+            }
+        }
+        return names
     }
 
     // MARK: - HTTP

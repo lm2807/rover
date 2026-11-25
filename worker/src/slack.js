@@ -1,13 +1,16 @@
 // The pieces of Rover's Slack code the shortcut needs, ported from the Swift app
 // (SlackText, SlackTaskServer) so both read messages and check Rover's key the same way.
 
-/** Slack's markup (<url|label>, <@U123>, &amp;) as plain text. */
-export function plain(text) {
+/**
+ * Slack's markup (<url|label>, <@U123>, &amp;) as plain text. A mention becomes @ and the person's
+ * name from `names` (user ID → name, from `mentioned` and users.info), or @someone.
+ */
+export function plain(text, names = {}) {
   return text
     .replace(/<([^>]*)>/g, (_, inner) => {
       const [target, label] = inner.split("|", 2);
+      if (target.startsWith("@")) return "@" + (names[target.slice(1)] || label?.replace(/^@/, "") || "someone");
       if (label !== undefined) return target.startsWith("#") ? `#${label}` : label;
-      if (inner.startsWith("@")) return "@someone";
       if (inner.startsWith("!")) return "@" + inner.slice(1);
       return inner;
     })
@@ -16,9 +19,19 @@ export function plain(text) {
     .replaceAll("&amp;", "&");
 }
 
+/** The people a message mentions (<@U123>), each once. */
+export function mentioned(text) {
+  return [...new Set([...(text ?? "").matchAll(/<@([A-Z0-9]+)(?:\|[^>]*)?>/g)].map((m) => m[1]))];
+}
+
+/** The name Slack shows for someone (users.info's `user`): their display name, else their full name. */
+export function shownName(user) {
+  return user?.profile?.display_name || user?.profile?.real_name || user?.real_name || user?.name || undefined;
+}
+
 /** A short title from a message: its first non-empty line, trimmed. */
-export function title(text, limit = 200) {
-  const line = plain(text ?? "").split(/\r?\n/).map((l) => l.trim()).find((l) => l) ?? "";
+export function title(text, limit = 200, names = {}) {
+  const line = plain(text ?? "", names).split(/\r?\n/).map((l) => l.trim()).find((l) => l) ?? "";
   return line.length > limit ? line.slice(0, limit - 1).trimEnd() + "…" : line;
 }
 

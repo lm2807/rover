@@ -9,7 +9,7 @@
 //
 // The Worker also keeps your Slack tasks (in the SlackTasks Durable Object, store.js): Rover on
 // the Mac and iPhone reads and changes them here, and hears about changes over /live.
-import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, plain, reacjiDue, roverKey, sameText, title, verify } from "./slack.js";
+import { chosenDue, dueAt, dueLabel, dueOptions, fallbackLink, mentioned, plain, reacjiDue, roverKey, sameText, shownName, title, verify } from "./slack.js";
 
 export { SlackTasks } from "./store.js";
 
@@ -184,9 +184,10 @@ async function ask(payload, env) {
   if (!userID || !channel || !message.ts) return reply(payload.response_url, "Rover couldn't read that message.");
 
   // An internal app's shortcut shows for everyone in the org; only act for the token's owner.
-  const [me, you] = await Promise.all([
+  const [me, you, who] = await Promise.all([
     slack(env, "auth.test", {}),
     slack(env, "users.info", { user: userID }).catch(() => ({})),
+    names(env, message.text),
   ]);
   if (me.user_id !== userID) {
     return reply(payload.response_url, `This shortcut adds to ${me.user ?? "its owner"}'s Rover, so it only works for them.`);
@@ -194,8 +195,8 @@ async function ask(payload, env) {
   const tz = you.user?.tz || "UTC";
   const draft = {
     id: `${channel}-${message.ts}`,
-    title: title(message.text) || "Slack message",
-    text: plain(message.text ?? "").trim(),
+    title: title(message.text, undefined, who) || "Slack message",
+    text: plain(message.text ?? "", who).trim(),
     channel,
     channelName: payload.channel?.name && !payload.channel.name.startsWith("directmessage") ? payload.channel.name : undefined,
     ts: message.ts,
@@ -364,13 +365,16 @@ async function reacted(event, env) {
     const choice = reacjiDue(name, new Date(), tz);
     if (!choice) return;
     const message = await find(env, reaction.channel, reaction.timestamp);
-    const channel = await slack(env, "conversations.info", { channel: reaction.channel }).then((r) => r.channel, () => undefined);
+    const [channel, who] = await Promise.all([
+      slack(env, "conversations.info", { channel: reaction.channel }).then((r) => r.channel, () => undefined),
+      names(env, message.text),
+    ]);
     const draft = {
       channel: reaction.channel,
       channelName: channel && !channel.is_im && !channel.is_mpim ? channel.name : undefined,
       ts: reaction.timestamp,
       threadTS: message.thread_ts,
-      text: plain(message.text ?? "").trim(),
+      text: plain(message.text ?? "", who).trim(),
       author: message.user,
       username: message.username,
       base: you.url,
@@ -378,7 +382,7 @@ async function reacted(event, env) {
     };
     // In the thread when the message is a reply.
     threadTS = message.thread_ts && message.thread_ts !== reaction.timestamp ? message.thread_ts : undefined;
-    const { saved, already, note } = await save(draft, { title: title(message.text) || "Slack message", due: choice.due }, env);
+    const { saved, already, note } = await save(draft, { title: title(message.text, undefined, who) || "Slack message", due: choice.due }, env);
     if (!saved) throw new Error(note);
     if (already) await whisper(env, reaction.channel, you.user_id, note, threadTS);
   } catch (error) {
@@ -401,6 +405,16 @@ async function whisper(env, channel, user, text, threadTS) {
       console.log(`chat.postEphemeral: ${error.code ?? error.message}`);
       return false;
     });
+}
+
+/**
+ * The names of the people a message mentions (user ID → the name Slack shows), so the task reads
+ * "@dan" rather than "@someone". Someone Slack won't look up is left out and stays @someone.
+ */
+async function names(env, text) {
+  const ids = mentioned(text).slice(0, 20);
+  const found = await Promise.all(ids.map((user) => slack(env, "users.info", { user }).then((r) => shownName(r.user), () => undefined)));
+  return Object.fromEntries(ids.map((id, i) => [id, found[i]]).filter(([, name]) => name));
 }
 
 /** The message a reaction is on, whether it's in the channel or in a thread. */
