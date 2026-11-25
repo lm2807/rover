@@ -380,6 +380,21 @@ struct DueShortcutTests {
         #expect(options(7) == ["Today 7", "Tomorrow 8", "Next Week 9"])                     // Saturday
         #expect(options(8) == ["Today 8", "Tomorrow 9"])                                    // Sunday: Monday is tomorrow
     }
+
+    @Test func laterTodayLandsOnTheMinute() {
+        let minute: TimeInterval = 999_999_960   // on a minute
+        let now = Date(timeIntervalSinceReferenceDate: minute + 42)
+        #expect(DueShortcut.in(hours: 1, from: now) == Date(timeIntervalSinceReferenceDate: minute + 3600 + 60))
+        #expect(DueShortcut.in(hours: 3, from: now).timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 60) == 0)
+    }
+
+    @Test func timeMenuRunsEveryHalfHourFromSevenToTen() {
+        let day = calendar.date(from: DateComponents(year: 2026, month: 11, day: 25, hour: 16, minute: 32))!
+        let times = DueShortcut.halfHours(on: day, calendar: calendar).map { calendar.dateComponents([.hour, .minute], from: $0) }
+        #expect(times.count == 31)
+        #expect(times.first == DateComponents(hour: 7, minute: 0) && times[1] == DateComponents(hour: 7, minute: 30))
+        #expect(times.last == DateComponents(hour: 22, minute: 0))
+    }
 }
 
 @Suite("Window after sleep")

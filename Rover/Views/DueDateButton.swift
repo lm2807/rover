@@ -2,7 +2,7 @@ import SwiftUI
 
 /// The quick due date button in a task's details: one click opens common
 /// choices (Today, Tomorrow, This Weekend, Next Week), a calendar for any
-/// other day and, where the source keeps one, a time. Saves straight to the
+/// other day and, where the source keeps one, a time (and In 1 Hour, In 3 Hours). Saves straight to the
 /// source, like any other edit.
 struct DueDateButton: View {
     @Environment(TaskStore.self) private var store
@@ -61,19 +61,16 @@ private struct DuePicker: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            ForEach(DueShortcut.options(today: .today()), id: \.title) { option in
-                Button {
-                    apply(.set(due(option.day)))
-                } label: {
-                    HStack {
-                        Text(option.title)
-                        Spacer(minLength: 16)
-                        Text(option.day.date().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()))
-                            .foregroundStyle(.secondary)
-                    }
-                    .frame(maxWidth: .infinity)
+            if item.capabilities.dueTime {
+                ForEach(DueShortcut.laterToday, id: \.self) { hours in
+                    let at = DueShortcut.in(hours: hours)
+                    choice(hours == 1 ? "In 1 Hour" : "In \(hours) Hours",
+                           detail: at.formatted(Calendar.current.isDateInToday(at) ? .dateTime.hour().minute() : .dateTime.weekday(.abbreviated).hour().minute()),
+                           Due(day: CalendarDay(at), time: at))
                 }
-                .disabled(Self.same(item.due, due(option.day)))
+            }
+            ForEach(DueShortcut.options(today: .today()), id: \.title) { option in
+                choice(option.title, detail: option.day.date().formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day()), due(option.day))
             }
             Divider()
             DatePicker("Due date", selection: $custom, displayedComponents: .date)
@@ -87,6 +84,21 @@ private struct DuePicker: View {
                     DatePicker("Time", selection: $clock, displayedComponents: .hourAndMinute)
                         .labelsHidden()
                         .disabled(!timed)
+                    // Round times in one click, rather than stepping the hour and minutes.
+                    Menu {
+                        ForEach(DueShortcut.halfHours(on: custom), id: \.self) { time in
+                            Button(time.formatted(.dateTime.hour().minute())) {
+                                clock = time
+                                timed = true
+                            }
+                        }
+                    } label: {
+                        Label("Choose a Time", systemImage: "clock")
+                    }
+                    .labelStyle(.iconOnly)
+                    .menuIndicator(.hidden)
+                    .fixedSize()
+                    .help("Choose a time on the hour or half hour")
                 }
             }
             HStack {
@@ -106,6 +118,20 @@ private struct DuePicker: View {
         .scaledFont(.callout)
         .padding(14)
         .frame(width: (280 * TextScale.widthFactor(scale)).rounded())
+    }
+
+    private func choice(_ title: String, detail: String, _ due: Due) -> some View {
+        Button {
+            apply(.set(due))
+        } label: {
+            HStack {
+                Text(title)
+                Spacer(minLength: 16)
+                Text(detail).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity)
+        }
+        .disabled(Self.same(item.due, due))
     }
 
     /// A day, at the time chosen below the calendar (at first, the time it already had).
@@ -131,6 +157,20 @@ private struct DuePicker: View {
 
 /// The quick choices, worked out from today.
 nonisolated enum DueShortcut {
+    /// In 1 Hour and In 3 Hours, like the Slack shortcut, for sources that keep a time.
+    static let laterToday = [1, 3]
+
+    /// `hours` from now, to the minute.
+    static func `in`(hours: Int, from now: Date = .now) -> Date {
+        Date(timeIntervalSinceReferenceDate: ((now.timeIntervalSinceReferenceDate + Double(hours) * 3600) / 60).rounded() * 60)
+    }
+
+    /// The time menu: every half hour from 7 AM to 10 PM on `day`.
+    static func halfHours(on day: Date, calendar: Calendar = .current) -> [Date] {
+        let start = calendar.date(bySettingHour: 7, minute: 0, second: 0, of: day) ?? day
+        return (0...30).compactMap { calendar.date(byAdding: .minute, value: $0 * 30, to: start) }
+    }
+
     struct Option: Hashable {
         var title: String
         var day: CalendarDay
