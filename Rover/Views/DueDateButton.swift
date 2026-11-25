@@ -1,20 +1,19 @@
 import SwiftUI
 
 /// The quick due date button in a task's details: one click opens common
-/// choices (Today, Tomorrow, This Weekend, Next Week) and a calendar for any
-/// other day. Saves straight to the source, like any other edit.
+/// choices (Today, Tomorrow, This Weekend, Next Week), a calendar for any
+/// other day and, where the source keeps one, a time. Saves straight to the
+/// source, like any other edit.
 struct DueDateButton: View {
     @Environment(TaskStore.self) private var store
     @Environment(\.textScale) private var scale
     let task: DisplayTask
     @State private var open = false
-    @State private var custom = Date.now
 
     var body: some View {
         let item = task.item
         let support = item.capabilities.editDue
         Button {
-            custom = item.due.map { $0.time ?? $0.day.date() } ?? .now
             open = true
         } label: {
             Label(item.due.map { "Due " + DueLabel.text(for: $0, today: .today(), overdue: false) } ?? "Set Due Date",
@@ -22,19 +21,49 @@ struct DueDateButton: View {
         }
         .disabled(!support.isSupported)
         .help(support.reason ?? "Change when it's due in \(task.id.source.name)")
-        .popover(isPresented: $open, arrowEdge: .bottom) { picker(item) }
+        .popover(isPresented: $open, arrowEdge: .bottom) {
+            DuePicker(item: item) { change in
+                open = false
+                guard change.value != item.due else { return }
+                store.edit(task.id, due: change)
+            }
+            .environment(\.textScale, scale)
+        }
         .task {
             guard LaunchOptions.sheet == "due" else { return }
             try? await Task.sleep(for: .milliseconds(600))
             open = true
         }
     }
+}
 
-    private func picker(_ item: TaskItem) -> some View {
+/// The popover's contents. Its own view, holding its own state: the popover doesn't
+/// redraw for changes to state its parent never reads.
+private struct DuePicker: View {
+    @Environment(\.textScale) private var scale
+    let item: TaskItem
+    let apply: (TaskChange.DueChange) -> Void
+    /// The day picked in the calendar.
+    @State private var custom: Date
+    /// Whether it's due at a time, and which (for sources that keep one).
+    @State private var timed: Bool
+    @State private var clock: Date
+
+    init(item: TaskItem, apply: @escaping (TaskChange.DueChange) -> Void) {
+        self.item = item
+        self.apply = apply
+        _custom = State(initialValue: item.due.map { $0.time ?? $0.day.date() } ?? .now)
+        _timed = State(initialValue: item.capabilities.dueTime && item.due?.time != nil)
+        // Without a time yet, the next whole hour.
+        let nextHour = Calendar.current.nextDate(after: .now, matching: DateComponents(minute: 0), matchingPolicy: .nextTime)
+        _clock = State(initialValue: item.due?.time ?? nextHour ?? .now)
+    }
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             ForEach(DueShortcut.options(today: .today()), id: \.title) { option in
                 Button {
-                    set(option.day, item)
+                    apply(.set(due(option.day)))
                 } label: {
                     HStack {
                         Text(option.title)
@@ -44,47 +73,59 @@ struct DueDateButton: View {
                     }
                     .frame(maxWidth: .infinity)
                 }
-                .disabled(item.due?.day == option.day)
+                .disabled(Self.same(item.due, due(option.day)))
             }
             Divider()
             DatePicker("Due date", selection: $custom, displayedComponents: .date)
                 .datePickerStyle(.graphical)
                 .labelsHidden()
                 .frame(maxWidth: .infinity)
+            if item.capabilities.dueTime {
+                HStack {
+                    Toggle("At a time", isOn: $timed)
+                    Spacer()
+                    DatePicker("Time", selection: $clock, displayedComponents: .hourAndMinute)
+                        .labelsHidden()
+                        .disabled(!timed)
+                }
+            }
             HStack {
                 if item.due != nil {
-                    Button("No Due Date") { apply(.clear, item) }
+                    Button("No Due Date") { apply(.clear) }
                 }
                 Spacer()
-                Button("Set \(custom.formatted(.dateTime.month(.abbreviated).day()))") { set(CalendarDay(custom), item) }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(item.due?.day == CalendarDay(custom))
+                let chosen = due(CalendarDay(custom))
+                Button("Set \(chosen.time.map { $0.formatted(.dateTime.month(.abbreviated).day().hour().minute()) } ?? custom.formatted(.dateTime.month(.abbreviated).day()))") {
+                    apply(.set(chosen))
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(Self.same(item.due, chosen))
             }
         }
         .buttonStyle(.scaled)
         .scaledFont(.callout)
         .padding(14)
-        .frame(width: (260 * TextScale.widthFactor(scale)).rounded())
-        .environment(\.textScale, scale)
+        .frame(width: (280 * TextScale.widthFactor(scale)).rounded())
     }
 
-    /// A new day, keeping the time of day a reminder already had.
-    private func set(_ day: CalendarDay, _ item: TaskItem) {
-        var time: Date?
-        if item.capabilities.dueTime, let old = item.due?.time {
-            var parts = day.components
-            let clock = Calendar.current.dateComponents([.hour, .minute], from: old)
-            parts.hour = clock.hour
-            parts.minute = clock.minute
-            time = Calendar.current.date(from: parts)
+    /// A day, at the time chosen below the calendar (at first, the time it already had).
+    private func due(_ day: CalendarDay) -> Due {
+        guard item.capabilities.dueTime, timed else { return Due(day: day) }
+        var parts = day.components
+        let time = Calendar.current.dateComponents([.hour, .minute], from: clock)
+        parts.hour = time.hour
+        parts.minute = time.minute
+        return Due(day: day, time: Calendar.current.date(from: parts))
+    }
+
+    /// The same day and time, to the minute (a reminder's time can carry seconds the picker doesn't show).
+    static func same(_ old: Due?, _ new: Due) -> Bool {
+        guard let old, old.day == new.day else { return false }
+        switch (old.time, new.time) {
+        case (nil, nil): return true
+        case let (a?, b?): return Calendar.current.isDate(a, equalTo: b, toGranularity: .minute)
+        default: return false
         }
-        apply(.set(Due(day: day, time: time)), item)
-    }
-
-    private func apply(_ change: TaskChange.DueChange, _ item: TaskItem) {
-        open = false
-        guard change.value != item.due else { return }
-        store.edit(task.id, due: change)
     }
 }
 
