@@ -249,6 +249,21 @@ struct RemindersTests {
         let timed = RemindersConnector.due(from: DateComponents(timeZone: .current, year: 2026, month: 11, day: 10, hour: 17, minute: 0))
         #expect(timed?.time != nil)
         #expect(RemindersConnector.components(for: day!).hour == nil)
+        #expect(RemindersConnector.components(for: timed!).timeZone != nil)
+    }
+
+    @Test func alarmsMoveWithTheDueDate() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        func at(_ d: Int, _ h: Int) -> Date { calendar.date(from: DateComponents(year: 2026, month: 11, day: d, hour: h))! }
+        func due(_ d: Int, _ h: Int? = nil) -> Due { Due(day: CalendarDay(year: 2026, month: 11, day: d), time: h.map { at(d, $0) }) }
+        // Today 9 PM to tomorrow 9 AM, with the alarm at the due time and one an hour before.
+        #expect(RemindersConnector.moved(alarm: at(27, 21), from: due(27, 21), to: due(28, 9), calendar: calendar) == at(28, 9))
+        #expect(RemindersConnector.moved(alarm: at(27, 20), from: due(27, 21), to: due(28, 9), calendar: calendar) == at(28, 8))
+        // A day without a time gets one: the alarm goes to it.
+        #expect(RemindersConnector.moved(alarm: at(27, 9), from: due(27), to: due(30, 14), calendar: calendar) == at(30, 14))
+        // To a day without a time: same time of day, as many days later.
+        #expect(RemindersConnector.moved(alarm: at(27, 9), from: due(27, 21), to: due(30), calendar: calendar) == at(30, 9))
     }
 }
 

@@ -164,9 +164,22 @@ final class RemindersConnector: SourceConnector {
         return Due(day: calendarDay, time: calendar.date(from: components))
     }
 
+    /// With the time zone, as the Reminders app saves them.
     nonisolated static func components(for due: Due) -> DateComponents {
         guard let time = due.time else { return due.day.components }
-        return Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: time)
+        return Calendar.current.dateComponents([.timeZone, .year, .month, .day, .hour, .minute], from: time)
+    }
+
+    /// Where an alarm goes when its reminder's due date moves: with it, by as much, or to the new
+    /// time when there wasn't one. The Reminders app shows a reminder at its alarm's time, so a due
+    /// date moved without its alarm still shows the old one there.
+    nonisolated static func moved(alarm: Date, from old: Due?, to new: Due, calendar: Calendar = .current) -> Date {
+        if let from = old?.time, let to = new.time { return alarm.addingTimeInterval(to.timeIntervalSince(from)) }
+        if let to = new.time { return to }
+        // To a day without a time: the same time of day, as many days later.
+        let fromDay = old?.day.date(calendar: calendar) ?? calendar.startOfDay(for: alarm)
+        let days = calendar.dateComponents([.day], from: fromDay, to: new.day.date(calendar: calendar)).day ?? 0
+        return calendar.date(byAdding: .day, value: days, to: alarm) ?? alarm
     }
 
     // MARK: - Writing
@@ -177,7 +190,16 @@ final class RemindersConnector: SourceConnector {
             throw SourceError.notFound("This reminder no longer exists.")
         }
         if let title = change.title { reminder.title = title }
-        if let due = change.due { reminder.dueDateComponents = due.value.map(Self.components(for:)) }
+        if let due = change.due {
+            let old = Self.due(from: reminder.dueDateComponents)
+            reminder.dueDateComponents = due.value.map(Self.components(for:))
+            // Alarms at a set time move with the due date, or go with it.
+            for alarm in reminder.alarms ?? [] {
+                guard let at = alarm.absoluteDate else { continue }
+                reminder.removeAlarm(alarm)
+                if let new = due.value { reminder.addAlarm(EKAlarm(absoluteDate: Self.moved(alarm: at, from: old, to: new))) }
+            }
+        }
         if let completed = change.completed { reminder.isCompleted = completed }
         do {
             try store.save(reminder, commit: true)
