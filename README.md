@@ -139,3 +139,7 @@ Built and verified with sample data (screenshots of portrait, horizontal, light/
 - Reminders: the `x-apple-reminderkit://` deep link that opens a specific reminder isn't a documented URL scheme.
 
 Next: iOS/iPad companion (same model and connectors, native layout).
+
+## License and contributions
+
+Rover is a personal project, shared as-is under the [MIT License](LICENSE). Fork it and make it your own; I'm not taking issues or pull requests.
